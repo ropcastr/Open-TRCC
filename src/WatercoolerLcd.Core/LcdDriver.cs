@@ -199,8 +199,9 @@ public class LcdDriver : IDisposable
         }
     }
 
-    public LcdDriver(string? driverExecutablePath = null)
+    public LcdDriver(string? driverExecutablePath = null, LcdDriverMode initialMode = LcdDriverMode.SharedMemoryUsbLcd)
     {
+        Mode = initialMode;
         if (string.IsNullOrEmpty(driverExecutablePath))
         {
             string baseDir = AppContext.BaseDirectory;
@@ -257,8 +258,8 @@ public class LcdDriver : IDisposable
                 {
                     return;
                 }
-                // Fallback automático para SharedMemory se Direct SCSI não conseguir abrir o volume sem elevação
-                Mode = LcdDriverMode.SharedMemoryUsbLcd;
+                throw new InvalidOperationException(
+                    _lastSpiScsiError ?? "Nenhum dispositivo Thermalright compatível respondeu ao handshake SCSI.");
             }
             else if (Mode == LcdDriverMode.HighResolutionHid)
             {
@@ -311,6 +312,13 @@ public class LcdDriver : IDisposable
             return;
         }
 
+        // Não deixe um MMF sem consumidor: o driver original não é redistribuído com o projeto.
+        if (!File.Exists(_driverExecutablePath))
+        {
+            _lastSpiScsiError = $"Executável auxiliar USBLCD.exe não encontrado: {_driverExecutablePath}";
+            throw new FileNotFoundException(_lastSpiScsiError, _driverExecutablePath);
+        }
+
         // Encerra instâncias órfãs do USBLCD para repetir o poll inicial de hardware e gravar o handshake 0xDC
         foreach (var p in Process.GetProcessesByName("USBLCD"))
         {
@@ -351,11 +359,6 @@ public class LcdDriver : IDisposable
                     break;
                 }
             }
-        }
-        else
-        {
-            _lastSpiScsiError = $"Executável USBLCD.exe não encontrado em: {_driverExecutablePath}";
-            throw new FileNotFoundException($"Driver executable not found at: {_driverExecutablePath}");
         }
     }
 

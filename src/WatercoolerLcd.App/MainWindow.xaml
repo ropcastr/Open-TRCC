@@ -1096,6 +1096,11 @@
                                 <!-- Brilho & FPS -->
                                 <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
                                     <StackPanel>
+                                        <TextBlock Text="Idioma / Language" FontSize="12.5" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+                                        <ComboBox x:Name="CmbLanguage" Margin="0,0,0,10" SelectionChanged="CmbLanguage_SelectionChanged">
+                                            <ComboBoxItem Content="Português (Brasil)" Tag="pt-BR"/>
+                                            <ComboBoxItem Content="English (United States)" Tag="en-US"/>
+                                        </ComboBox>
                                         <TextBlock Text="Brilho e fluidez" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,8"/>
 
                                         <Grid>

@@ -89,6 +89,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        SetLanguage(LoadSavedLanguage());
         SafeLog("App OnStartup called.", overwrite: true);
 
         AssetInitializer.EnsureAssets();
@@ -109,7 +110,9 @@ public partial class App : System.Windows.Application
             SafeLog("Creating MainWindow...");
             bool offlinePreview = e.Args.Any(arg =>
                 string.Equals(arg, "--offline-preview", StringComparison.OrdinalIgnoreCase));
-            var win = new MainWindow(offlinePreview);
+            bool directScsi = e.Args.Any(arg =>
+                string.Equals(arg, "--direct-scsi", StringComparison.OrdinalIgnoreCase));
+            var win = new MainWindow(offlinePreview, directScsi);
             MainWindow = win;
 
             bool startMinimized = e.Args.Any(arg =>
@@ -133,8 +136,8 @@ public partial class App : System.Windows.Application
         {
             SafeLog($"Fatal exception in MainWindow creation: {ex}");
             System.Windows.MessageBox.Show(
-                $"Não foi possível iniciar o Open-TRCC:\n\n{ex.Message}\n\nDetalhes gravados em:\n{LogFile}",
-                "Open-TRCC — Erro na Inicialização",
+                $"{Translate("Não foi possível iniciar o Open-TRCC:")}\n\n{ex.Message}\n\n{Translate("Detalhes gravados em:")}\n{LogFile}",
+                Translate("Open-TRCC — Erro na Inicialização"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(1);

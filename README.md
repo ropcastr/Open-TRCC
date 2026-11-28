@@ -28,7 +28,7 @@ Open-TRCC is an open-source desktop application for creating and managing layout
 - Keep the display and image rotations in a saved theme.
 - Minimize to the system tray and optionally start with Windows.
 
-The interface is currently in Brazilian Portuguese. The application is designed to support multiple Thermalright display families; a catalog entry alone does not mean that a transport has been confirmed on hardware.
+The interface is available in English (United States) and Portuguese (Brazil). It follows the Windows display language on first launch and remembers the language selected in **Display & system**. The application is designed to support multiple Thermalright display families; a catalog entry alone does not mean that a transport has been confirmed on hardware.
 
 ## Compatibility status
 
@@ -55,7 +55,7 @@ The installer includes the .NET runtime required by the application. During unin
 
 ### Thermalright helper files
 
-Open-TRCC does not redistribute executables from Thermalright's original application. The legacy SPI/SCSI shared-memory path may require `USBLCD.exe`; video import and conversion may require `ffmpeg.exe`. If a feature reports that one of these files is missing, obtain the helper from a source you are authorized to use and place it next to `Open-TRCC.exe`. These files are not included in the source repository or public installer.
+Open-TRCC does not redistribute executables from Thermalright's original application. If the legacy shared-memory transport cannot find `USBLCD.exe`, reconnecting offers to try the integrated direct SCSI transport; Windows will ask for administrator permission only for that attempt. Video import and conversion may require `ffmpeg.exe`. These original helper files are not included in the source repository or installer.
 
 The modern HID and ultrawide code paths do not make every cataloged model supported. Consult the compatibility table above and report hardware validation separately from detection or static protocol analysis.
 
@@ -113,6 +113,6 @@ Open-TRCC is distributed under the [MIT License](LICENSE). Thermalright and prod
 
 O Open-TRCC é um estúdio para Windows para criar e gerenciar layouts para displays LCD de watercoolers e outros dispositivos Thermalright. O canvas segue a resolução selecionada ou detectada e permite posicionar elementos arrastando na prévia. Temas podem ser salvos e carregados, e as rotações do display e da imagem são independentes.
 
-Baixe o instalador na página de [releases](https://github.com/ropcastr/Open-TRCC/releases/latest). A única unidade validada fisicamente até agora é o **Frozen Warframe / Elite Vision 320 × 240**. O HID `0416:5302` ainda aguarda validação em hardware e o ultrawide `0418:5304` deve ser considerado experimental. Não confunda um modelo catalogado ou detectado com transporte validado.
+Baixe o instalador na página de [releases](https://github.com/ropcastr/Open-TRCC/releases/latest). A interface está disponível em português do Brasil e inglês dos Estados Unidos; por padrão, segue o idioma do Windows e salva a escolha feita em **Display e sistema**. A única unidade validada fisicamente até agora é o **Frozen Warframe / Elite Vision 320 × 240**. O HID `0416:5302` ainda aguarda validação em hardware e o ultrawide `0418:5304` deve ser considerado experimental. Não confunda um modelo catalogado ou detectado com transporte validado.
 
-O instalador não redistribui executáveis do aplicativo original da Thermalright. Alguns recursos legados podem precisar de `USBLCD.exe`; operações de vídeo podem precisar de `ffmpeg.exe`. Obtenha esses auxiliares apenas de fontes cujo uso e redistribuição você esteja autorizado a fazer.
+O instalador não redistribui executáveis do aplicativo original da Thermalright. Se o transporte legado não encontrar `USBLCD.exe`, ao reconectar o display a aplicação oferece tentar o transporte SCSI direto integrado; o Windows solicitará elevação apenas para essa tentativa. Recursos de vídeo podem precisar de `ffmpeg.exe`. Esses auxiliares não acompanham o instalador.

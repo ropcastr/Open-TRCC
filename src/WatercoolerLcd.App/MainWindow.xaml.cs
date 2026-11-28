@@ -51,6 +51,7 @@ public partial class MainWindow : Window
     private bool _isClosingExplicit;
     private bool _suppressUiEvents;
     private bool _hasUnsavedChanges;
+    private string? _startupDriverError;
 
     // Undo / Redo snapshot stacks (serialized ThemeConfig JSON)
     private readonly List<string> _undoStack = new();
@@ -191,15 +192,17 @@ public partial class MainWindow : Window
         (MetricType.CustomText, "Texto Livre Customizado", "Open-TRCC", "")
     };
 
-    public MainWindow(bool offlinePreviewOnly = false)
+    public MainWindow(bool offlinePreviewOnly = false, bool directScsiRequested = false)
     {
         _offlinePreviewOnly = offlinePreviewOnly;
         _suppressUiEvents = true;
         InitializeComponent();
+        App.ApplyLocalization(this);
+        CmbLanguage.SelectedIndex = App.CurrentLanguage == "en-US" ? 1 : 0;
 
         if (_offlinePreviewOnly)
         {
-            Title += " • Prévia offline";
+            Title = App.Translate("Open-TRCC Studio • Thermalright LCD • Prévia offline");
         }
 
         _lastSessionSaveTimer = new System.Windows.Threading.DispatcherTimer
@@ -216,7 +219,9 @@ public partial class MainWindow : Window
         _theme = LoadLastSessionTheme() ?? ThemeConfig.CreateUniversalDashboard();
         _renderer = new LcdRenderer(_theme);
         _telemetry = new TelemetryMonitor(updateIntervalMs: 750);
-        _driver = new LcdDriver
+        _driver = new LcdDriver(initialMode: directScsiRequested
+            ? LcdDriverMode.DirectScsiPassThrough
+            : LcdDriverMode.SharedMemoryUsbLcd)
         {
             UltrawideFramePresenter = PresentUltrawideFrameOnUiThread
         };
@@ -244,7 +249,7 @@ public partial class MainWindow : Window
             if (_offlinePreviewOnly)
             {
                 UpdateHeaderBadges();
-                TxtHeaderDriverBadge.Text = "Prévia local • USB desativado";
+                TxtHeaderDriverBadge.Text = App.Translate("Prévia local • USB desativado");
                 HeaderStatusDot.Fill = BrushStateIdle;
                 BtnOverviewPauseResume.IsEnabled = false;
                 BtnOverviewCalibration.IsEnabled = false;
@@ -262,7 +267,20 @@ public partial class MainWindow : Window
                         UpdateHeaderBadges();
                     });
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    _startupDriverError = ex.Message;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        TxtOverviewDeviceStatus.Text = App.Translate("Display não conectado");
+                        TxtOverviewDeviceDetail.Text = _driver.Mode == LcdDriverMode.DirectScsiPassThrough
+                            ? App.Translate(ex.Message)
+                            : App.Translate("O modo legado precisa de USBLCD.exe. Clique em Reconectar para tentar o transporte SCSI integrado.");
+                        TxtHeaderDriverBadge.Text = App.Translate("Display não conectado");
+                        HeaderStatusDot.Fill = BrushTempWarn;
+                        OverviewStatusDot.Fill = BrushTempWarn;
+                    });
+                }
             });
         };
 
@@ -271,7 +289,7 @@ public partial class MainWindow : Window
 
     private LcdMonitorRect? _preferredUltrawideMonitorBounds;
 
-    private sealed record UserPreferences(LcdMonitorRect? UltrawideMonitorBounds);
+    private sealed record UserPreferences(LcdMonitorRect? UltrawideMonitorBounds, string LanguageCode = "pt-BR");
 
     private void LoadUserPreferences()
     {
@@ -293,7 +311,7 @@ public partial class MainWindow : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_userPreferencesPath)!);
-            string json = JsonSerializer.Serialize(new UserPreferences(_preferredUltrawideMonitorBounds));
+            string json = JsonSerializer.Serialize(new UserPreferences(_preferredUltrawideMonitorBounds, App.CurrentLanguage));
             File.WriteAllText(_userPreferencesPath, json);
         }
         catch
@@ -600,7 +618,7 @@ public partial class MainWindow : Window
         CmbMetricType.Items.Clear();
         foreach (var item in MetricCatalog)
         {
-            CmbMetricType.Items.Add(item.DisplayName);
+            CmbMetricType.Items.Add(App.Translate(item.DisplayName));
         }
         CmbMetricType.SelectedIndex = 0;
         _suppressUiEvents = false;
@@ -976,12 +994,12 @@ public partial class MainWindow : Window
         }
         if (BtnCenterX != null)
         {
-            BtnCenterX.Content = "Centro";
+            BtnCenterX.Content = App.Translate("Centro");
             BtnCenterX.ToolTip = $"Centralizar horizontalmente ({cw / 2} px)";
         }
         if (BtnCenterY != null)
         {
-            BtnCenterY.Content = "Centro";
+            BtnCenterY.Content = App.Translate("Centro");
             BtnCenterY.ToolTip = $"Centralizar verticalmente ({ch / 2} px)";
         }
     }
@@ -1239,13 +1257,15 @@ public partial class MainWindow : Window
     {
         if (TxtHeaderFpsBadge != null)
         {
-            TxtHeaderFpsBadge.Text = $"{_theme.Fps} FPS • Brilho {_theme.Brightness}%";
+            TxtHeaderFpsBadge.Text = $"{_theme.Fps} FPS{App.Translate(" • Brilho ")}{_theme.Brightness}%";
         }
         if (TxtHeaderDriverBadge != null && _driver != null)
         {
-            TxtHeaderDriverBadge.Text = _driver.IsRunning
+            TxtHeaderDriverBadge.Text = _startupDriverError != null
+                ? App.Translate("Display não conectado")
+                : _driver.IsRunning
                 ? _driver.StatusSummary
-                : $"Prévia Local • {_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
+                : $"{App.Translate("Prévia Local • ")}{_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
         }
         UpdateOverviewDeviceStatus();
     }
@@ -1297,7 +1317,7 @@ public partial class MainWindow : Window
             HeaderStatusDot.Fill = stateBrush;
         }
 
-        string pauseLabel = diag.IsTransmissionPaused ? "Retomar USB" : "Pausar USB";
+        string pauseLabel = App.Translate(diag.IsTransmissionPaused ? "Retomar USB" : "Pausar USB");
         if (BtnOverviewPauseResume != null)
         {
             BtnOverviewPauseResume.Content = pauseLabel;
@@ -1306,43 +1326,43 @@ public partial class MainWindow : Window
         if (BtnToggleUsbPause != null)
         {
             BtnToggleUsbPause.Content = diag.IsTransmissionPaused
-                ? "Retomar Envio ao Hardware"
-                : "Pausar Envio ao Hardware";
+                ? App.Translate("Retomar Envio ao Hardware")
+                : App.Translate("Pausar Envio ao Hardware");
         }
 
         switch (diag.ConnectionState)
         {
             case LcdConnectionState.Streaming:
                 TxtOverviewDeviceStatus.Text = diag.IsTransmissionPaused
-                    ? $"Envio pausado • {diag.ProfileName}"
-                    : $"Transmitindo ao vivo • {diag.ProfileName}";
+                    ? App.Translate("Envio pausado • ") + diag.ProfileName
+                    : App.Translate("Transmitindo ao vivo • ") + diag.ProfileName;
                 TxtOverviewDeviceDetail.Text = $"{diag.StatusSummary} • {diag.FramesSent:N0} quadros enviados ao display.";
                 break;
 
             case LcdConnectionState.TransportReady:
-                TxtOverviewDeviceStatus.Text = $"Display identificado e pronto • {diag.ProfileName}";
+                TxtOverviewDeviceStatus.Text = App.Translate("Display identificado e pronto • ") + diag.ProfileName;
                 TxtOverviewDeviceDetail.Text = diag.StatusSummary;
                 break;
 
             case LcdConnectionState.UnsupportedVariant:
-                TxtOverviewDeviceStatus.Text = "Dispositivo detectado com bloqueio preventivo";
+                TxtOverviewDeviceStatus.Text = App.Translate("Dispositivo detectado com bloqueio preventivo");
                 TxtOverviewDeviceDetail.Text = diag.LastError ?? diag.StatusSummary;
                 break;
 
             case LcdConnectionState.DeviceDetected:
             case LcdConnectionState.HandshakeVerified:
-                TxtOverviewDeviceStatus.Text = "Verificando comunicação com o display…";
-                TxtOverviewDeviceDetail.Text = "O driver iniciou e aguarda confirmação do modelo pelo cabo USB.";
+                TxtOverviewDeviceStatus.Text = App.Translate("Verificando comunicação com o display…");
+                TxtOverviewDeviceDetail.Text = App.Translate("O driver iniciou e aguarda confirmação do modelo pelo cabo USB.");
                 break;
 
             case LcdConnectionState.Faulted:
-                TxtOverviewDeviceStatus.Text = "Falha de comunicação com o display";
-                TxtOverviewDeviceDetail.Text = diag.LastError ?? "Verifique o cabo USB e clique em Reconectar Display USB.";
+                TxtOverviewDeviceStatus.Text = App.Translate("Falha de comunicação com o display");
+                TxtOverviewDeviceDetail.Text = diag.LastError ?? App.Translate("Verifique o cabo USB e clique em Reconectar Display USB.");
                 break;
 
             default:
-                TxtOverviewDeviceStatus.Text = "Modo de criação local (nenhum display USB ativo)";
-                TxtOverviewDeviceDetail.Text = "Você pode criar, pré-visualizar e salvar temas normalmente. Ao conectar o USB, o envio iniciará sozinho.";
+                TxtOverviewDeviceStatus.Text = App.Translate("Modo de criação local (nenhum display USB ativo)");
+                TxtOverviewDeviceDetail.Text = App.Translate("Você pode criar, pré-visualizar e salvar temas normalmente. Ao conectar o USB, o envio iniciará sozinho.");
                 break;
         }
 
@@ -1373,18 +1393,25 @@ public partial class MainWindow : Window
         {
             Icon = trayIcon,
             Visible = true,
-            Text = "Open-TRCC • Thermalright LCD Studio"
+            Text = App.Translate("Open-TRCC • Thermalright LCD Studio")
         };
 
+        UpdateTrayMenu();
+        _notifyIcon.DoubleClick += (_, _) => ShowAndRestore();
+    }
+
+    private void UpdateTrayMenu()
+    {
+        if (_notifyIcon == null) return;
         var contextMenu = new System.Windows.Forms.ContextMenuStrip();
-        contextMenu.Items.Add("Abrir Open-TRCC", null, (_, _) => ShowAndRestore());
-        contextMenu.Items.Add("Girar Tela 90°", null, (_, _) => CycleRotation());
-        contextMenu.Items.Add("Próximo Tema Pronto", null, (_, _) => AdvanceCarouselTheme());
+        contextMenu.Items.Add(App.Translate("Abrir Open-TRCC"), null, (_, _) => ShowAndRestore());
+        contextMenu.Items.Add(App.Translate("Girar Tela 90°"), null, (_, _) => CycleRotation());
+        contextMenu.Items.Add(App.Translate("Próximo Tema Pronto"), null, (_, _) => AdvanceCarouselTheme());
         contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Sair do Open-TRCC", null, (_, _) => ExitApplication());
+        contextMenu.Items.Add(App.Translate("Sair do Open-TRCC"), null, (_, _) => ExitApplication());
 
         _notifyIcon.ContextMenuStrip = contextMenu;
-        _notifyIcon.DoubleClick += (_, _) => ShowAndRestore();
+        _notifyIcon.Text = App.Translate("Open-TRCC • Thermalright LCD Studio");
     }
 
     private void LoadApplicationVisuals()
@@ -1605,7 +1632,7 @@ public partial class MainWindow : Window
                         TxtFramesSentLive.Text = $"Quadros enviados: {_driver.FramesSentCount:N0}";
                         TxtHeaderDriverBadge.Text = _driver.IsRunning
                             ? _driver.StatusSummary
-                            : $"Prévia Local • {_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
+                            : $"{App.Translate("Prévia Local • ")}{_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
 
                         if ((DateTime.UtcNow - _lastOverviewStatusRefresh).TotalSeconds >= 1)
                         {
@@ -3343,8 +3370,8 @@ public partial class MainWindow : Window
         if (CmbDriverMode.SelectedIndex == 1 && !LcdDriver.IsRunningAsAdmin())
         {
             System.Windows.MessageBox.Show(
-                "O modo SCSI Pass-Through Direto exige abrir o Open-TRCC como Administrador para acessar volumes físicos (\\\\.\\X:).\n\nMantendo o modo Automático recomendado.",
-                "Permissão de Administrador Necessária",
+                App.Translate("O modo SCSI Pass-Through Direto exige abrir o Open-TRCC como Administrador para acessar volumes físicos (\\\\.\\X:).\n\nMantendo o modo Automático recomendado."),
+                App.Translate("Permissão de Administrador Necessária"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
 
@@ -3370,7 +3397,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            System.Windows.MessageBox.Show($"Erro ao alternar modo de comunicação:\n{ex.Message}", "Dispositivo", MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show($"{App.Translate("Erro ao alternar modo de comunicação:")}\n{App.Translate(ex.Message)}", App.Translate("Dispositivo"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -3451,13 +3478,65 @@ public partial class MainWindow : Window
             _driver.Stop();
             _driver.Start();
             _driver.RefreshHandshakeStatus();
+            _startupDriverError = null;
             ApplyDetectedDriverProfile();
             UpdateHeaderBadges();
         }
         catch (Exception ex)
         {
-            System.Windows.MessageBox.Show($"Falha ao reconectar o display:\n{ex.Message}", "Dispositivo", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (ex is FileNotFoundException && !LcdDriver.IsRunningAsAdmin())
+            {
+                var elevate = System.Windows.MessageBox.Show(
+                    App.Translate("O modo legado precisa do auxiliar USBLCD.exe, que não é distribuído pelo Open-TRCC.\n\nDeseja tentar o transporte SCSI integrado? O Windows pedirá elevação e o Open-TRCC será reaberto como administrador."),
+                    App.Translate("Auxiliar USB legado não encontrado"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (elevate == MessageBoxResult.Yes)
+                {
+                    try
+                    {
+                        var startInfo = new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = Environment.ProcessPath ?? throw new InvalidOperationException(App.Translate("Não foi possível localizar o executável do Open-TRCC.")),
+                            Arguments = "--direct-scsi",
+                            UseShellExecute = true,
+                            Verb = "runas"
+                        };
+                        System.Diagnostics.Process.Start(startInfo);
+                        _isClosingExplicit = true;
+                        Close();
+                        return;
+                    }
+                    catch (System.ComponentModel.Win32Exception startError) when (startError.NativeErrorCode == 1223)
+                    {
+                        // O usuário cancelou a solicitação do UAC.
+                    }
+                    catch (Exception startError)
+                    {
+                        System.Windows.MessageBox.Show($"{App.Translate("Não foi possível reabrir o Open-TRCC com elevação:")}\n{startError.Message}", "Open-TRCC", MessageBoxButton.OK, MessageBoxImage.Error);
+                    }
+                }
+            }
+            _startupDriverError = ex.Message;
+            TxtOverviewDeviceStatus.Text = App.Translate("Display não conectado");
+            TxtOverviewDeviceDetail.Text = App.Translate("O modo legado precisa de USBLCD.exe. Clique em Reconectar para tentar o transporte SCSI integrado.");
+            TxtHeaderDriverBadge.Text = App.Translate("Display não conectado");
+            HeaderStatusDot.Fill = BrushTempWarn;
+            OverviewStatusDot.Fill = BrushTempWarn;
+            System.Windows.MessageBox.Show($"{App.Translate("Falha ao reconectar o display:")}\n{App.Translate(ex.Message)}", App.Translate("Dispositivo"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private void CmbLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || CmbLanguage.SelectedItem is not ComboBoxItem item || item.Tag is not string language)
+            return;
+
+        App.SetLanguage(language);
+        App.ApplyLocalization(this);
+        UpdateHeaderBadges();
+        UpdateTrayMenu();
+        SaveUserPreferences();
     }
 
     private void BtnResetTheme_Click(object sender, RoutedEventArgs e)
