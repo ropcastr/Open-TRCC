@@ -355,6 +355,56 @@ public partial class App
         ["Rodando na bandeja do sistema."] = "Running in the system tray."
     };
 
+    static App()
+    {
+        var additions = new (string Portuguese, string English)[]
+        {
+            ("elemento", "element"), ("elementos", "elements"), ("Mostrar", "Show"), ("Desbloquear", "Unlock"),
+            ("POSIÇÃO FINA ({0} × {1} px)", "FINE POSITION ({0} × {1} px)"),
+            ("quadros enviados ao display.", "frames sent to the display."), (" segundos", " seconds"), ("{0} encontrados", "{0} found"),
+            ("Nenhuma pasta legada encontrada automaticamente", "No legacy theme folder found automatically"),
+            ("Baixando vídeo '{0}.mp4' ({1})...", "Downloading video '{0}.mp4' ({1})..."),
+            ("Baixando tema '{0}.tr' ({1})...", "Downloading theme '{0}.tr' ({1})..."),
+            ("O pacote .tr foi baixado, mas possui estrutura não reconhecida.", "The .tr package was downloaded, but its structure is not recognized."),
+            ("Desativar Padrão de Calibração", "Disable calibration pattern"), ("Calibração: ON", "Calibration: ON"),
+            ("Automático (só quando houver uma tela compatível)", "Automatic (only when a compatible display is available)"),
+            ("Saída salva indisponível", "Saved output unavailable"),
+            ("Nenhum monitor 2560 × 720 ou 720 × 2560 foi detectado.", "No 2560 × 720 or 720 × 2560 monitor was detected."),
+            ("A saída salva não está conectada. Escolha outra tela ou use Automático.", "The saved output is disconnected. Choose another display or use Automatic."),
+            ("Há mais de uma tela compatível. Escolha onde o LCD está conectado.", "More than one compatible display was found. Choose where the LCD is connected."),
+            ("A seleção fica salva neste computador e é validada ao reconectar.", "This selection is saved on this computer and checked when reconnecting."),
+            ("Salvar Tema do Display (.json)", "Save display theme (.json)"), ("Abrir Tema (.json)", "Open theme (.json)"),
+            ("Arquivo de Tema JSON (*.json)|*.json", "JSON theme file (*.json)|*.json"),
+            ("Importar Pacote de Tema Thermalright (.tr / .lzt)", "Import Thermalright theme package (.tr / .lzt)"),
+            ("Pacotes de Tema Thermalright (*.tr;*.lzt)|*.tr;*.lzt|Todos os Arquivos (*.*)|*.*", "Thermalright theme packages (*.tr;*.lzt)|*.tr;*.lzt|All files (*.*)|*.*"),
+            ("Exportar Pacote de Tema (.tr)", "Export theme package (.tr)"),
+            ("Pacote de Tema Thermalright (*.tr)|*.tr", "Thermalright theme package (*.tr)|*.tr"),
+            ("Selecionar config1.dc de uma pasta de tema TRCC", "Select config1.dc from a TRCC theme folder"),
+            ("Configuração de Tema TRCC (config1.dc;*.dc)|config1.dc;*.dc", "TRCC theme configuration (config1.dc;*.dc)|config1.dc;*.dc"),
+            ("Escolher Vídeo, GIF, Animação .zt ou Imagem de Fundo", "Choose video, GIF, .zt animation, or background image"),
+            ("Todas as Mídias (*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.webp)|*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.jpeg;*.webp|Animação Thermalright (*.zt)|*.zt|Vídeos (*.mp4;*.mkv;*.avi;*.mov;*.webm)|*.mp4;*.mkv;*.avi;*.mov;*.webm|GIF Animado (*.gif)|*.gif|Imagens (*.png;*.jpg;*.webp)|*.png;*.jpg;*.jpeg;*.webp", "All media (*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.webp)|*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.jpeg;*.webp|Thermalright animation (*.zt)|*.zt|Videos (*.mp4;*.mkv;*.avi;*.mov;*.webm)|*.mp4;*.mkv;*.avi;*.mov;*.webm|Animated GIF (*.gif)|*.gif|Images (*.png;*.jpg;*.webp)|*.png;*.jpg;*.jpeg;*.webp"),
+            ("Exportar Animação como Theme.zt", "Export animation as Theme.zt"), ("Animação Thermalright (Theme.zt;*.zt)|Theme.zt;*.zt", "Thermalright animation (Theme.zt;*.zt)|Theme.zt;*.zt"),
+            ("Escolher Máscara PNG Transparente", "Choose transparent PNG mask"), ("Imagem PNG Transparente (*.png)|*.png", "Transparent PNG image (*.png)|*.png"),
+            ("Exportar Diagnóstico Técnico (.json)", "Export technical diagnostics (.json)"), ("Relatório JSON (*.json)|*.json", "JSON report (*.json)|*.json"),
+            ("Falha ao associar a saída ultrawide ao monitor selecionado:", "Failed to associate the ultrawide output with the selected monitor:"),
+            ("Saída Ultrawide", "Ultrawide output"), ("Não foi possível abrir o arquivo solto:", "Could not open the dropped file:"), ("Arquivo", "File"),
+            ("Tema salvo com sucesso!", "Theme saved successfully!"), ("Tema Salvo", "Theme saved"), ("Erro ao ler JSON:", "Could not read JSON:"),
+            ("Pacote '{0}' importado e adaptado à sua tela!\nArquivos extraídos em: {1}", "Package '{0}' imported and adapted to your display!\nFiles extracted to: {1}"),
+            ("Importação Concluída", "Import complete"), ("O arquivo selecionado não pôde ser lido como um pacote .tr válido.", "The selected file could not be read as a valid .tr package."),
+            ("Erro na Importação", "Import error"), ("Pacote .tr exportado com sucesso!", ".tr package exported successfully!"), ("Exportação .tr", ".tr export"),
+            ("Não foi possível ler o arquivo config1.dc selecionado.", "Could not read the selected config1.dc file."),
+            ("Escolha primeiro um arquivo de vídeo ou GIF.", "Choose a video or GIF file first."),
+            ("Carregue primeiro um vídeo MP4, GIF ou foto no plano de fundo para exportá-lo como Theme.zt.", "Load an MP4 video, GIF, or photo as the background before exporting it as Theme.zt."),
+            ("Sem Mídia Carregada", "No media loaded"), ("Arquivo '{0}' exportado com sucesso ({1} frames)!", "File '{0}' exported successfully ({1} frames)!"),
+            ("Exportação Concluída", "Export complete"), ("Diagnóstico exportado com sucesso (sem imagens ou mídias pessoais):", "Diagnostics exported successfully (no images or personal media):"),
+            ("Diagnóstico Exportado", "Diagnostics exported"), ("Erro ao salvar diagnóstico:", "Could not save diagnostics:"),
+            ("Existem edições não salvas no tema atual. Deseja restaurar o tema padrão mesmo assim? (Você ainda poderá clicar em Desfazer.)", "The current theme has unsaved changes. Restore the default theme anyway? (You can still click Undo.)"),
+            ("Centralizar horizontalmente (", "Center horizontally ("), ("Centralizar verticalmente (", "Center vertically (")
+        };
+        foreach (var item in additions)
+            English.TryAdd(item.Portuguese, item.English);
+    }
+
     public static string CurrentLanguage { get; private set; } = "pt-BR";
 
     public static string Translate(string portuguese)
@@ -368,6 +418,8 @@ public partial class App
     {
         CurrentLanguage = language == "en-US" ? "en-US" : "pt-BR";
         var culture = CultureInfo.GetCultureInfo(CurrentLanguage);
+        CultureInfo.CurrentCulture = culture;
+        CultureInfo.CurrentUICulture = culture;
         CultureInfo.DefaultThreadCurrentCulture = culture;
         CultureInfo.DefaultThreadCurrentUICulture = culture;
     }

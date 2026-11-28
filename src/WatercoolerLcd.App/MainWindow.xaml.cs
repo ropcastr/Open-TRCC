@@ -329,7 +329,7 @@ public partial class MainWindow : Window
             CmbUltrawideMonitor.Items.Clear();
             CmbUltrawideMonitor.Items.Add(new ComboBoxItem
             {
-                Content = "Automático (só quando houver uma tela compatível)",
+                Content = App.Translate("Automático (só quando houver uma tela compatível)"),
                 Tag = null
             });
 
@@ -343,7 +343,7 @@ public partial class MainWindow : Window
             {
                 CmbUltrawideMonitor.Items.Add(new ComboBoxItem
                 {
-                    Content = $"Saída salva indisponível • ({missingBounds.X}, {missingBounds.Y})",
+                    Content = $"{App.Translate("Saída salva indisponível")} • ({missingBounds.X}, {missingBounds.Y})",
                     Tag = missingBounds,
                     IsEnabled = false
                 });
@@ -367,13 +367,13 @@ public partial class MainWindow : Window
                 ? preferredIndex
                 : 0;
 
-            TxtUltrawideMonitorStatus.Text = monitors.Length == 0
+            TxtUltrawideMonitorStatus.Text = App.Translate(monitors.Length == 0
                 ? "Nenhum monitor 2560 × 720 ou 720 × 2560 foi detectado."
                 : savedMonitorIsMissing
                     ? "A saída salva não está conectada. Escolha outra tela ou use Automático."
                     : monitors.Length > 1 && _preferredUltrawideMonitorBounds == null
                         ? "Há mais de uma tela compatível. Escolha onde o LCD está conectado."
-                        : "A seleção fica salva neste computador e é validada ao reconectar.";
+                        : "A seleção fica salva neste computador e é validada ao reconectar.");
         }
         finally
         {
@@ -404,7 +404,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"Falha ao associar a saída ultrawide ao monitor selecionado:\n{ex.Message}", "Saída Ultrawide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show($"{App.Translate("Falha ao associar a saída ultrawide ao monitor selecionado:")}\n{App.Translate(ex.Message)}", App.Translate("Saída Ultrawide"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
     }
@@ -773,7 +773,9 @@ public partial class MainWindow : Window
 
             if (TxtLayerCountBadge != null)
             {
-                TxtLayerCountBadge.Text = _theme.Widgets.Count == 1 ? "1 elemento" : $"{_theme.Widgets.Count} elementos";
+                TxtLayerCountBadge.Text = _theme.Widgets.Count == 1
+                    ? $"1 {App.Translate("elemento")}"
+                    : $"{_theme.Widgets.Count} {App.Translate("elementos")}";
             }
 
             if (CmbWidgetSelector != null)
@@ -818,11 +820,11 @@ public partial class MainWindow : Window
         {
             if (BtnToggleWidgetVisible != null)
             {
-                BtnToggleWidgetVisible.Content = _selectedWidget.IsVisible ? "Ocultar" : "Mostrar";
+                BtnToggleWidgetVisible.Content = App.Translate(_selectedWidget.IsVisible ? "Ocultar" : "Mostrar");
             }
             if (BtnToggleWidgetLock != null)
             {
-                BtnToggleWidgetLock.Content = _selectedWidget.IsLocked ? "Desbloquear" : "Bloquear";
+                BtnToggleWidgetLock.Content = App.Translate(_selectedWidget.IsLocked ? "Desbloquear" : "Bloquear");
             }
 
             int metricIdx = Array.FindIndex(MetricCatalog, m => m.Metric == _selectedWidget.Metric);
@@ -990,17 +992,17 @@ public partial class MainWindow : Window
 
         if (TxtPositionSectionHeader != null)
         {
-            TxtPositionSectionHeader.Text = $"POSIÇÃO FINA ({cw} × {ch} px)";
+            TxtPositionSectionHeader.Text = string.Format(App.Translate("POSIÇÃO FINA ({0} × {1} px)"), cw, ch);
         }
         if (BtnCenterX != null)
         {
             BtnCenterX.Content = App.Translate("Centro");
-            BtnCenterX.ToolTip = $"Centralizar horizontalmente ({cw / 2} px)";
+            BtnCenterX.ToolTip = $"{App.Translate("Centralizar horizontalmente (")}{cw / 2} px)";
         }
         if (BtnCenterY != null)
         {
             BtnCenterY.Content = App.Translate("Centro");
-            BtnCenterY.ToolTip = $"Centralizar verticalmente ({ch / 2} px)";
+            BtnCenterY.ToolTip = $"{App.Translate("Centralizar verticalmente (")}{ch / 2} px)";
         }
     }
 
@@ -1090,7 +1092,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            System.Windows.MessageBox.Show($"Não foi possível abrir o arquivo solto:\n{ex.Message}", "Arquivo", MessageBoxButton.OK, MessageBoxImage.Warning);
+            System.Windows.MessageBox.Show($"{App.Translate("Não foi possível abrir o arquivo solto:")}\n{App.Translate(ex.Message)}", App.Translate("Arquivo"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1336,7 +1338,7 @@ public partial class MainWindow : Window
                 TxtOverviewDeviceStatus.Text = diag.IsTransmissionPaused
                     ? App.Translate("Envio pausado • ") + diag.ProfileName
                     : App.Translate("Transmitindo ao vivo • ") + diag.ProfileName;
-                TxtOverviewDeviceDetail.Text = $"{diag.StatusSummary} • {diag.FramesSent:N0} quadros enviados ao display.";
+                TxtOverviewDeviceDetail.Text = $"{diag.StatusSummary} • {diag.FramesSent:N0} {App.Translate("quadros enviados ao display.")}";
                 break;
 
             case LcdConnectionState.TransportReady:
@@ -1629,7 +1631,7 @@ public partial class MainWindow : Window
                         TxtRamLive.Text = $"{metrics.RamUsagePercent:0}% ({metrics.RamUsedGb:0.1} GB)";
                         TxtDiskLive.Text = $"SSD: {metrics.DiskTemperature:0.#} °C • {metrics.DiskReadMbPerSec + metrics.DiskWriteMbPerSec:0.1} MB/s";
                         TxtNetLive.Text = $"↓ {metrics.NetDownloadKbPerSec:0} KB/s • ↑ {metrics.NetUploadKbPerSec:0} KB/s";
-                        TxtFramesSentLive.Text = $"Quadros enviados: {_driver.FramesSentCount:N0}";
+                        TxtFramesSentLive.Text = $"{App.Translate("Quadros enviados:")} {_driver.FramesSentCount:N0}";
                         TxtHeaderDriverBadge.Text = _driver.IsRunning
                             ? _driver.StatusSummary
                             : $"{App.Translate("Prévia Local • ")}{_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
@@ -2222,7 +2224,7 @@ public partial class MainWindow : Window
         _carouselIntervalSeconds = Math.Max(5, (int)Math.Round(SliderCarouselSeconds.Value));
         if (TxtCarouselInterval != null)
         {
-            TxtCarouselInterval.Text = $"{_carouselIntervalSeconds} segundos";
+            TxtCarouselInterval.Text = $"{_carouselIntervalSeconds}{App.Translate(" segundos")}";
         }
     }
 
@@ -2230,8 +2232,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "Salvar Tema do Display (.json)",
-            Filter = "Arquivo de Tema JSON (*.json)|*.json",
+            Title = App.Translate("Salvar Tema do Display (.json)"),
+            Filter = App.Translate("Arquivo de Tema JSON (*.json)|*.json"),
             FileName = $"{(string.IsNullOrWhiteSpace(_theme.Name) ? "MeuTema" : _theme.Name).Replace(' ', '_')}.json"
         };
 
@@ -2240,7 +2242,7 @@ public partial class MainWindow : Window
             string json = JsonSerializer.Serialize(_theme, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(dlg.FileName, json);
             ClearDirtyState();
-            System.Windows.MessageBox.Show("Tema salvo com sucesso!", "Tema Salvo", MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(App.Translate("Tema salvo com sucesso!"), App.Translate("Tema Salvo"), MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
@@ -2248,8 +2250,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Abrir Tema (.json)",
-            Filter = "Arquivo de Tema JSON (*.json)|*.json"
+            Title = App.Translate("Abrir Tema (.json)"),
+            Filter = App.Translate("Arquivo de Tema JSON (*.json)|*.json")
         };
 
         if (dlg.ShowDialog() == true)
@@ -2267,7 +2269,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"Erro ao ler JSON:\n{ex.Message}", "Erro", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show($"{App.Translate("Erro ao ler JSON:")}\n{App.Translate(ex.Message)}", App.Translate("Erro"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
@@ -2276,8 +2278,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Importar Pacote de Tema Thermalright (.tr / .lzt)",
-            Filter = "Pacotes de Tema Thermalright (*.tr;*.lzt)|*.tr;*.lzt|Todos os Arquivos (*.*)|*.*"
+            Title = App.Translate("Importar Pacote de Tema Thermalright (.tr / .lzt)"),
+            Filter = App.Translate("Pacotes de Tema Thermalright (*.tr;*.lzt)|*.tr;*.lzt|Todos os Arquivos (*.*)|*.*")
         };
 
         if (dlg.ShowDialog() == true)
@@ -2289,16 +2291,16 @@ public partial class MainWindow : Window
                 RecordUndoSnapshot();
                 ApplyThemeInstance(imported, preserveCurrentRotations: false);
                 System.Windows.MessageBox.Show(
-                    $"Pacote '{imported.Name}' importado e adaptado à sua tela!\nArquivos extraídos em: {importDir}",
-                    "Importação Concluída",
+                    string.Format(App.Translate("Pacote '{0}' importado e adaptado à sua tela!\nArquivos extraídos em: {1}"), imported.Name, importDir),
+                    App.Translate("Importação Concluída"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
             else
             {
                 System.Windows.MessageBox.Show(
-                    "O arquivo selecionado não pôde ser lido como um pacote .tr válido.",
-                    "Erro na Importação",
+                    App.Translate("O arquivo selecionado não pôde ser lido como um pacote .tr válido."),
+                    App.Translate("Erro na Importação"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
@@ -2309,8 +2311,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "Exportar Pacote de Tema (.tr)",
-            Filter = "Pacote de Tema Thermalright (*.tr)|*.tr",
+            Title = App.Translate("Exportar Pacote de Tema (.tr)"),
+            Filter = App.Translate("Pacote de Tema Thermalright (*.tr)|*.tr"),
             FileName = $"{(string.IsNullOrWhiteSpace(_theme.Name) ? "Tema" : _theme.Name).Replace(' ', '_')}.tr"
         };
 
@@ -2321,8 +2323,8 @@ public partial class MainWindow : Window
             if (ok)
             {
                 System.Windows.MessageBox.Show(
-                    "Pacote .tr exportado com sucesso!",
-                    "Exportação .tr",
+                    App.Translate("Pacote .tr exportado com sucesso!"),
+                    App.Translate("Exportação .tr"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
@@ -2333,8 +2335,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Selecionar config1.dc de uma pasta de tema TRCC",
-            Filter = "Configuração de Tema TRCC (config1.dc;*.dc)|config1.dc;*.dc"
+            Title = App.Translate("Selecionar config1.dc de uma pasta de tema TRCC"),
+            Filter = App.Translate("Configuração de Tema TRCC (config1.dc;*.dc)|config1.dc;*.dc")
         };
 
         if (dlg.ShowDialog() == true)
@@ -2347,7 +2349,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                System.Windows.MessageBox.Show("Não foi possível ler o arquivo config1.dc selecionado.", "Aviso", MessageBoxButton.OK, MessageBoxImage.Warning);
+                System.Windows.MessageBox.Show(App.Translate("Não foi possível ler o arquivo config1.dc selecionado."), App.Translate("Aviso"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
     }
@@ -2371,7 +2373,7 @@ public partial class MainWindow : Window
 
             if (TxtOfficialThemesFoundCount != null)
             {
-                TxtOfficialThemesFoundCount.Text = $"{_detectedOfficialThemes.Count} encontrados";
+                TxtOfficialThemesFoundCount.Text = string.Format(App.Translate("{0} encontrados"), _detectedOfficialThemes.Count);
             }
 
             if (_detectedOfficialThemes.Count > 0)
@@ -2381,7 +2383,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                CmbOfficialThemes.Items.Add("Nenhuma pasta legada encontrada automaticamente");
+                CmbOfficialThemes.Items.Add(App.Translate("Nenhuma pasta legada encontrada automaticamente"));
                 CmbOfficialThemes.SelectedIndex = 0;
                 if (BtnApplyOfficialTheme != null) BtnApplyOfficialTheme.IsEnabled = false;
             }
@@ -3028,8 +3030,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Escolher Vídeo, GIF, Animação .zt ou Imagem de Fundo",
-            Filter = "Todas as Mídias (*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.webp)|*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.jpeg;*.webp|Animação Thermalright (*.zt)|*.zt|Vídeos (*.mp4;*.mkv;*.avi;*.mov;*.webm)|*.mp4;*.mkv;*.avi;*.mov;*.webm|GIF Animado (*.gif)|*.gif|Imagens (*.png;*.jpg;*.webp)|*.png;*.jpg;*.jpeg;*.webp"
+            Title = App.Translate("Escolher Vídeo, GIF, Animação .zt ou Imagem de Fundo"),
+            Filter = App.Translate("Todas as Mídias (*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.webp)|*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.jpeg;*.webp|Animação Thermalright (*.zt)|*.zt|Vídeos (*.mp4;*.mkv;*.avi;*.mov;*.webm)|*.mp4;*.mkv;*.avi;*.mov;*.webm|GIF Animado (*.gif)|*.gif|Imagens (*.png;*.jpg;*.webp)|*.png;*.jpg;*.jpeg;*.webp")
         };
 
         if (dlg.ShowDialog() == true)
@@ -3060,7 +3062,7 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(_theme.BackgroundMediaFile) || !File.Exists(_theme.BackgroundMediaFile))
         {
-            System.Windows.MessageBox.Show("Escolha primeiro um arquivo de vídeo ou GIF.", "Aviso", MessageBoxButton.OK, MessageBoxImage.Information);
+            System.Windows.MessageBox.Show(App.Translate("Escolha primeiro um arquivo de vídeo ou GIF."), App.Translate("Aviso"), MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -3101,8 +3103,8 @@ public partial class MainWindow : Window
         if (_renderer.LoadedFrameCount == 0)
         {
             System.Windows.MessageBox.Show(
-                "Carregue primeiro um vídeo MP4, GIF ou foto no plano de fundo para exportá-lo como Theme.zt.",
-                "Sem Mídia Carregada",
+                App.Translate("Carregue primeiro um vídeo MP4, GIF ou foto no plano de fundo para exportá-lo como Theme.zt."),
+                App.Translate("Sem Mídia Carregada"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             return;
@@ -3110,8 +3112,8 @@ public partial class MainWindow : Window
 
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "Exportar Animação como Theme.zt",
-            Filter = "Animação Thermalright (Theme.zt;*.zt)|Theme.zt;*.zt",
+            Title = App.Translate("Exportar Animação como Theme.zt"),
+            Filter = App.Translate("Animação Thermalright (Theme.zt;*.zt)|Theme.zt;*.zt"),
             FileName = "Theme.zt"
         };
 
@@ -3121,8 +3123,8 @@ public partial class MainWindow : Window
             if (ok)
             {
                 System.Windows.MessageBox.Show(
-                    $"Arquivo '{dlg.FileName}' exportado com sucesso ({_renderer.LoadedFrameCount} quadros)!",
-                    "Exportação Concluída",
+                    string.Format(App.Translate("Arquivo '{0}' exportado com sucesso ({1} frames)!"), dlg.FileName, _renderer.LoadedFrameCount),
+                    App.Translate("Exportação Concluída"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
@@ -3176,8 +3178,8 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Escolher Máscara PNG Transparente",
-            Filter = "Imagem PNG Transparente (*.png)|*.png"
+            Title = App.Translate("Escolher Máscara PNG Transparente"),
+            Filter = App.Translate("Imagem PNG Transparente (*.png)|*.png")
         };
 
         if (dlg.ShowDialog() == true)
@@ -3289,7 +3291,7 @@ public partial class MainWindow : Window
             "Open-TRCC",
             "CloudCache");
         TxtCloudStatus.Foreground = BrushTextNeutral;
-        TxtCloudStatus.Text = $"Baixando vídeo '{assetId}.mp4' ({resolution.Label})...";
+        TxtCloudStatus.Text = string.Format(App.Translate("Baixando vídeo '{0}.mp4' ({1})..."), assetId, resolution.Label);
         BtnDownloadCloudMp4.IsEnabled = false;
 
         try
@@ -3328,7 +3330,7 @@ public partial class MainWindow : Window
             "Open-TRCC",
             "CloudCache");
         TxtCloudStatus.Foreground = BrushTextNeutral;
-        TxtCloudStatus.Text = $"Baixando tema '{assetId}.tr' ({resolution.Label})...";
+        TxtCloudStatus.Text = string.Format(App.Translate("Baixando tema '{0}.tr' ({1})..."), assetId, resolution.Label);
         BtnDownloadCloudTr.IsEnabled = false;
 
         try
@@ -3348,7 +3350,7 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    TxtCloudStatus.Text = "O pacote .tr foi baixado, mas possui estrutura não reconhecida.";
+                    TxtCloudStatus.Text = App.Translate("O pacote .tr foi baixado, mas possui estrutura não reconhecida.");
                     TxtCloudStatus.Foreground = BrushTempWarn;
                 }
             }
@@ -3407,14 +3409,14 @@ public partial class MainWindow : Window
         if (BtnToggleCalibration != null)
         {
             BtnToggleCalibration.Content = _renderer.IsCalibrationMode
-                ? "Desativar Padrão de Calibração"
-                : "Ativar Padrão de Calibração";
+                ? App.Translate("Desativar Padrão de Calibração")
+                : App.Translate("Ativar Padrão de Calibração");
         }
         if (BtnOverviewCalibration != null)
         {
             BtnOverviewCalibration.Content = _renderer.IsCalibrationMode
-                ? "Calibração: ON"
-                : "Calibração";
+                ? App.Translate("Calibração: ON")
+                : App.Translate("Calibração");
         }
         RefreshPreviewImmediate();
     }
@@ -3430,8 +3432,8 @@ public partial class MainWindow : Window
         var snapshot = _driver.GetDiagnostics();
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "Exportar Diagnóstico Técnico (.json)",
-            Filter = "Relatório JSON (*.json)|*.json",
+            Title = App.Translate("Exportar Diagnóstico Técnico (.json)"),
+            Filter = App.Translate("Relatório JSON (*.json)|*.json"),
             FileName = $"Open-TRCC_Diagnostico_{DateTime.Now:yyyyMMdd_HHmmss}.json"
         };
 
@@ -3442,14 +3444,14 @@ public partial class MainWindow : Window
                 string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(dlg.FileName, json);
                 System.Windows.MessageBox.Show(
-                    $"Diagnóstico exportado com sucesso (sem imagens ou mídias pessoais):\n{dlg.FileName}",
-                    "Diagnóstico Exportado",
+                    $"{App.Translate("Diagnóstico exportado com sucesso (sem imagens ou mídias pessoais):")}\n{dlg.FileName}",
+                    App.Translate("Diagnóstico Exportado"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"Erro ao salvar diagnóstico:\n{ex.Message}", "Erro", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show($"{App.Translate("Erro ao salvar diagnóstico:")}\n{App.Translate(ex.Message)}", App.Translate("Erro"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
@@ -3534,9 +3536,31 @@ public partial class MainWindow : Window
 
         App.SetLanguage(language);
         App.ApplyLocalization(this);
+        RefreshLocalizedMetricOptions();
+        RefreshWidgetList();
+        UpdateCanvasCoordinateBounds();
+        PopulateUltrawideMonitorChoices();
         UpdateHeaderBadges();
         UpdateTrayMenu();
         SaveUserPreferences();
+    }
+
+    private void RefreshLocalizedMetricOptions()
+    {
+        int selectedIndex = CmbMetricType.SelectedIndex;
+        bool previousSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            CmbMetricType.Items.Clear();
+            foreach (var item in MetricCatalog)
+                CmbMetricType.Items.Add(App.Translate(item.DisplayName));
+            CmbMetricType.SelectedIndex = Math.Clamp(selectedIndex, 0, CmbMetricType.Items.Count - 1);
+        }
+        finally
+        {
+            _suppressUiEvents = previousSuppress;
+        }
     }
 
     private void BtnResetTheme_Click(object sender, RoutedEventArgs e)
@@ -3544,8 +3568,8 @@ public partial class MainWindow : Window
         if (_hasUnsavedChanges)
         {
             var confirm = System.Windows.MessageBox.Show(
-                "Existem edições não salvas no tema atual. Deseja restaurar o tema padrão mesmo assim? (Você ainda poderá clicar em Desfazer.)",
-                "Restaurar Tema Padrão",
+                App.Translate("Existem edições não salvas no tema atual. Deseja restaurar o tema padrão mesmo assim? (Você ainda poderá clicar em Desfazer.)"),
+                App.Translate("Restaurar Tema Padrão"),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
             if (confirm != MessageBoxResult.Yes) return;
@@ -3578,7 +3602,7 @@ public partial class MainWindow : Window
     private void BtnMinimizeToTray_Click(object sender, RoutedEventArgs e)
     {
         Hide();
-        _notifyIcon?.ShowBalloonTip(1500, "Open-TRCC", "Rodando na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
+        _notifyIcon?.ShowBalloonTip(1500, "Open-TRCC", App.Translate("Rodando na bandeja do sistema."), System.Windows.Forms.ToolTipIcon.Info);
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
