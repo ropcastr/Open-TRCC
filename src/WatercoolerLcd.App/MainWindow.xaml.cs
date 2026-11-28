@@ -1,0 +1,3454 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using SkiaSharp;
+using WatercoolerLcd.Core;
+using WatercoolerLcd.Core.Transports;
+using WatercoolerLcd.Renderer;
+using WatercoolerLcd.Telemetry;
+
+namespace WatercoolerLcd.App;
+
+public partial class MainWindow : Window
+{
+    private const int MaxUndoHistory = 35;
+    private readonly string _userPreferencesPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "OpenTRCC",
+        "user-preferences.json");
+
+    private readonly LcdDriver _driver;
+    private readonly TelemetryMonitor _telemetry;
+    private readonly LcdRenderer _renderer;
+    private ThemeConfig _theme;
+    private readonly List<ThemeConfig> _builtInPresets;
+    private System.Windows.Forms.NotifyIcon? _notifyIcon;
+    private UltrawideDisplayWindow? _ultrawideWindow;
+    private readonly object _ultrawideFrameSync = new();
+    private byte[]? _pendingUltrawideFrame;
+    private int _pendingUltrawideWidth;
+    private int _pendingUltrawideHeight;
+    private LcdMonitorRect _pendingUltrawideBounds;
+    private bool _ultrawideDispatchPending;
+    private readonly CancellationTokenSource _renderCts = new();
+    private bool _isClosingExplicit;
+    private bool _suppressUiEvents;
+    private bool _hasUnsavedChanges;
+    private IntPtr _hIconBig = IntPtr.Zero;
+    private IntPtr _hIconSmall = IntPtr.Zero;
+
+    // Undo / Redo snapshot stacks (serialized ThemeConfig JSON)
+    private readonly List<string> _undoStack = new();
+    private readonly List<string> _redoStack = new();
+    private DateTime _lastSliderUndoTimestamp = DateTime.MinValue;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private const uint WM_SETICON = 0x0080;
+    private const IntPtr ICON_SMALL = (IntPtr)0;
+    private const IntPtr ICON_BIG = (IntPtr)1;
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyWin32TaskbarIcon();
+    }
+
+    private void ApplyWin32TaskbarIcon()
+    {
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            string logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_logo.png");
+            string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+
+            if (File.Exists(icoPath))
+            {
+                var big = new System.Drawing.Icon(icoPath, 32, 32);
+                _hIconBig = big.Handle;
+                SendMessage(hwnd, WM_SETICON, ICON_BIG, _hIconBig);
+
+                var small = new System.Drawing.Icon(icoPath, 16, 16);
+                _hIconSmall = small.Handle;
+                SendMessage(hwnd, WM_SETICON, ICON_SMALL, _hIconSmall);
+            }
+            else if (File.Exists(logoPath))
+            {
+                using var bmpSource = new System.Drawing.Bitmap(logoPath);
+                using var bmpBig = new System.Drawing.Bitmap(bmpSource, new System.Drawing.Size(32, 32));
+                _hIconBig = bmpBig.GetHicon();
+                SendMessage(hwnd, WM_SETICON, ICON_BIG, _hIconBig);
+
+                using var bmpSmall = new System.Drawing.Bitmap(bmpSource, new System.Drawing.Size(16, 16));
+                _hIconSmall = bmpSmall.GetHicon();
+                SendMessage(hwnd, WM_SETICON, ICON_SMALL, _hIconSmall);
+            }
+        }
+        catch { }
+    }
+
+    // Semantic brushes (WCAG >= 4.5:1 compliant)
+    private static readonly System.Windows.Media.SolidColorBrush BrushTextNeutral = CreateFrozenBrush(0xF8, 0xFA, 0xFC);
+    private static readonly System.Windows.Media.SolidColorBrush BrushTempWarn = CreateFrozenBrush(0xF5, 0x9E, 0x0B);
+    private static readonly System.Windows.Media.SolidColorBrush BrushTempAlert = CreateFrozenBrush(0xEF, 0x44, 0x44);
+    private static readonly System.Windows.Media.SolidColorBrush BrushStateReady = CreateFrozenBrush(0x10, 0xB9, 0x81);
+    private static readonly System.Windows.Media.SolidColorBrush BrushStateIdle = CreateFrozenBrush(0x64, 0x74, 0x8B);
+
+    private static System.Windows.Media.SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    // Interactive Preview Gizmo (Move, 8-Handle Resize, Top-Knob Rotate) & Viewport state
+    private WriteableBitmap? _previewWriteableBitmap;
+    private volatile bool _isWindowActiveForPreview = true;
+    private TelemetryWidgetConfig? _selectedWidget;
+    private WidgetGizmoHandle _activeGizmoHandle = WidgetGizmoHandle.None;
+    private bool _isRotatingWidget;
+    private bool _gestureUndoCaptured;
+    private System.Windows.Point _dragStartCanvas;
+    private float _dragStartWidgetX;
+    private float _dragStartWidgetY;
+    private float _dragStartWidgetScale;
+    private float _dragStartGaugeRadius;
+    private float _dragStartFontSize;
+    private float _dragStartDistFromCenter;
+    private float _dragStartLocalAbsX;
+    private float _dragStartLocalAbsY;
+
+    // Carousel (Lunbo) state
+    private bool _isCarouselEnabled;
+    private int _carouselIntervalSeconds = 15;
+    private int _carouselIndex;
+    private DateTime _lastCarouselSwitch = DateTime.UtcNow;
+    private DateTime _lastOverviewStatusRefresh = DateTime.MinValue;
+
+    private static readonly string[] FontFamilyCatalog =
+    {
+        "Segoe UI",
+        "Bahnschrift",
+        "Consolas",
+        "Trebuchet MS",
+        "Arial Black",
+        "Impact",
+        "Verdana"
+    };
+
+    private static readonly (int Width, int Height)[] VirtualResolutionPresets =
+    {
+        (0, 0),       // 0 = Automático (seguir hardware)
+        (320, 240),
+        (240, 320),
+        (240, 240),
+        (320, 320),
+        (480, 480),
+        (1280, 480),
+        (1600, 720),
+        (1920, 462),
+        (2560, 720)
+    };
+
+    private static readonly (MetricType Metric, string DisplayName, string DefaultLabel, string DefaultUnit)[] MetricCatalog =
+    {
+        (MetricType.CpuTemperature, "CPU — Temperatura (°C)", "CPU", "°C"),
+        (MetricType.GpuTemperature, "GPU — Temperatura (°C)", "GPU", "°C"),
+        (MetricType.CpuUsage, "CPU — Uso (%)", "CPU LOAD", "%"),
+        (MetricType.GpuUsage, "GPU — Uso (%)", "GPU LOAD", "%"),
+        (MetricType.RamUsage, "RAM — Uso (%)", "RAM", "%"),
+        (MetricType.RamUsedGb, "RAM — Usada (GB)", "RAM", "GB"),
+        (MetricType.CpuClockMhz, "CPU — Clock (MHz)", "CPU CLK", "MHz"),
+        (MetricType.GpuClockMhz, "GPU — Clock (MHz)", "GPU CLK", "MHz"),
+        (MetricType.CpuPowerWatts, "CPU — Potência (W)", "CPU W", "W"),
+        (MetricType.GpuPowerWatts, "GPU — Potência (W)", "GPU W", "W"),
+        (MetricType.CpuVoltage, "CPU — Tensão (V)", "VCORE", "V"),
+        (MetricType.GpuHotSpotTemperature, "GPU — HotSpot (°C)", "HOTSPOT", "°C"),
+        (MetricType.GpuMemoryUsage, "GPU — Uso VRAM (%)", "VRAM", "%"),
+        (MetricType.CpuFanRpm, "Cooler — Fan CPU (RPM)", "CPU FAN", "RPM"),
+        (MetricType.PumpFanRpm, "Watercooler — Bomba (RPM)", "PUMP", "RPM"),
+        (MetricType.GpuFanRpm, "GPU — Fan (RPM)", "GPU FAN", "RPM"),
+        (MetricType.DiskTemperature, "SSD/NVMe — Temperatura (°C)", "SSD", "°C"),
+        (MetricType.DiskUsage, "SSD/NVMe — Atividade (%)", "DISK", "%"),
+        (MetricType.DiskReadRate, "SSD/NVMe — Leitura (MB/s)", "READ", "MB/s"),
+        (MetricType.DiskWriteRate, "SSD/NVMe — Escrita (MB/s)", "WRITE", "MB/s"),
+        (MetricType.NetDownload, "Rede — Download (KB/s)", "NET ↓", "KB/s"),
+        (MetricType.NetUpload, "Rede — Upload (KB/s)", "NET ↑", "KB/s"),
+        (MetricType.Time, "Relógio — Hora (HH:mm)", "", ""),
+        (MetricType.TimeWithSeconds, "Relógio — Hora (HH:mm:ss)", "", ""),
+        (MetricType.Date, "Calendário — Data (dd/MM/yyyy)", "", ""),
+        (MetricType.CustomText, "Texto Livre Customizado", "OpenTRCC", "")
+    };
+
+    public MainWindow()
+    {
+        _suppressUiEvents = true;
+        InitializeComponent();
+
+        _builtInPresets = ThemeConfig.GetBuiltInPresets();
+        _theme = ThemeConfig.CreateUniversalDashboard();
+        _renderer = new LcdRenderer(_theme);
+        _telemetry = new TelemetryMonitor(updateIntervalMs: 750);
+        _driver = new LcdDriver
+        {
+            UltrawideFramePresenter = PresentUltrawideFrameOnUiThread
+        };
+        LoadUserPreferences();
+        _driver.TargetUltrawideMonitorBounds = _preferredUltrawideMonitorBounds;
+
+        StateChanged += (_, _) => _isWindowActiveForPreview = IsVisible && WindowState != WindowState.Minimized;
+        IsVisibleChanged += (_, _) => _isWindowActiveForPreview = IsVisible && WindowState != WindowState.Minimized;
+        Activated += (_, _) => _isWindowActiveForPreview = true;
+
+        PopulateStaticDropdowns();
+        PopulateUltrawideMonitorChoices();
+        PopulateCloudResolutionOptions();
+        RefreshOfficialThemesList();
+        InitializeSystemTray();
+        LoadApplicationVisuals();
+        LoadStartupRegistryState();
+        SyncUiFromTheme();
+        _suppressUiEvents = false;
+        ClearDirtyState();
+
+        Loaded += (_, _) =>
+        {
+            ApplyWin32TaskbarIcon();
+            Task.Run(() =>
+            {
+                try
+                {
+                    _driver.Start();
+                    Dispatcher.Invoke(() =>
+                    {
+                        ApplyDetectedDriverProfile();
+                        UpdateHeaderBadges();
+                    });
+                }
+                catch { }
+            });
+        };
+
+        Task.Run(RenderingLoopAsync);
+    }
+
+    private LcdMonitorRect? _preferredUltrawideMonitorBounds;
+
+    private sealed record UserPreferences(LcdMonitorRect? UltrawideMonitorBounds);
+
+    private void LoadUserPreferences()
+    {
+        try
+        {
+            if (!File.Exists(_userPreferencesPath)) return;
+            _preferredUltrawideMonitorBounds = JsonSerializer
+                .Deserialize<UserPreferences>(File.ReadAllText(_userPreferencesPath))?
+                .UltrawideMonitorBounds;
+        }
+        catch
+        {
+            _preferredUltrawideMonitorBounds = null;
+        }
+    }
+
+    private void SaveUserPreferences()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_userPreferencesPath)!);
+            string json = JsonSerializer.Serialize(new UserPreferences(_preferredUltrawideMonitorBounds));
+            File.WriteAllText(_userPreferencesPath, json);
+        }
+        catch
+        {
+            // Preferência não persistida não deve interromper a seleção ativa.
+        }
+    }
+
+    private void PopulateUltrawideMonitorChoices()
+    {
+        bool wasSuppressingUiEvents = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            CmbUltrawideMonitor.Items.Clear();
+            CmbUltrawideMonitor.Items.Add(new ComboBoxItem
+            {
+                Content = "Automático (só quando houver uma tela compatível)",
+                Tag = null
+            });
+
+            var monitors = UltrawideMonitorTransport.EnumerateWindowsMonitors()
+                .Where(UltrawidePacketBuilder.IsUltrawideDisplayBounds)
+                .ToArray();
+            LcdMonitorRect? savedBounds = _preferredUltrawideMonitorBounds;
+            bool savedMonitorIsMissing = savedBounds is { } existingBounds && !monitors.Contains(existingBounds);
+
+            if (savedMonitorIsMissing && savedBounds is { } missingBounds)
+            {
+                CmbUltrawideMonitor.Items.Add(new ComboBoxItem
+                {
+                    Content = $"Saída salva indisponível • ({missingBounds.X}, {missingBounds.Y})",
+                    Tag = missingBounds,
+                    IsEnabled = false
+                });
+            }
+
+            for (int index = 0; index < monitors.Length; index++)
+            {
+                LcdMonitorRect bounds = monitors[index];
+                CmbUltrawideMonitor.Items.Add(new ComboBoxItem
+                {
+                    Content = $"Monitor {index + 1} • {bounds.Width} × {bounds.Height} • ({bounds.X}, {bounds.Y})",
+                    Tag = bounds
+                });
+            }
+
+            int monitorStartIndex = savedMonitorIsMissing ? 2 : 1;
+            int preferredIndex = _preferredUltrawideMonitorBounds is { } preferred && !savedMonitorIsMissing
+                ? Array.FindIndex(monitors, monitor => monitor == preferred) + monitorStartIndex
+                : savedMonitorIsMissing ? 1 : 0;
+            CmbUltrawideMonitor.SelectedIndex = preferredIndex >= 0 && preferredIndex < CmbUltrawideMonitor.Items.Count
+                ? preferredIndex
+                : 0;
+
+            TxtUltrawideMonitorStatus.Text = monitors.Length == 0
+                ? "Nenhum monitor 2560 × 720 ou 720 × 2560 foi detectado."
+                : savedMonitorIsMissing
+                    ? "A saída salva não está conectada. Escolha outra tela ou use Automático."
+                    : monitors.Length > 1 && _preferredUltrawideMonitorBounds == null
+                        ? "Há mais de uma tela compatível. Escolha onde o LCD está conectado."
+                        : "A seleção fica salva neste computador e é validada ao reconectar.";
+        }
+        finally
+        {
+            _suppressUiEvents = wasSuppressingUiEvents;
+        }
+    }
+
+    private void CmbUltrawideMonitor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _driver == null || CmbUltrawideMonitor.SelectedItem is not ComboBoxItem item)
+        {
+            return;
+        }
+
+        _preferredUltrawideMonitorBounds = item.Tag is LcdMonitorRect bounds ? bounds : null;
+        _driver.TargetUltrawideMonitorBounds = _preferredUltrawideMonitorBounds;
+        SaveUserPreferences();
+        PopulateUltrawideMonitorChoices();
+
+        if (CmbDriverMode.SelectedIndex == 3 || _driver.Mode == LcdDriverMode.UltrawideMonitor)
+        {
+            try
+            {
+                CloseUltrawideWindowOnUiThread();
+                _driver.SetMode(LcdDriverMode.UltrawideMonitor);
+                ApplyDetectedDriverProfile();
+                UpdateHeaderBadges();
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show($"Falha ao associar a saída ultrawide ao monitor selecionado:\n{ex.Message}", "Saída Ultrawide", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private void BtnRefreshUltrawideMonitors_Click(object sender, RoutedEventArgs e) =>
+        PopulateUltrawideMonitorChoices();
+
+    #region Histórico Undo / Redo & Indicador de Alterações Não Salvas
+
+    private void RecordUndoSnapshot(bool markDirty = true)
+    {
+        try
+        {
+            string snapshot = JsonSerializer.Serialize(_theme);
+            if (_undoStack.Count > 0 && _undoStack[^1] == snapshot)
+            {
+                if (markDirty) MarkDirty();
+                return;
+            }
+
+            _undoStack.Add(snapshot);
+            if (_undoStack.Count > MaxUndoHistory)
+            {
+                _undoStack.RemoveAt(0);
+            }
+            _redoStack.Clear();
+            if (markDirty) MarkDirty();
+            UpdateUndoRedoButtons();
+        }
+        catch { }
+    }
+
+    private void RecordThrottledUndoSnapshot()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastSliderUndoTimestamp).TotalMilliseconds > 650)
+        {
+            RecordUndoSnapshot();
+        }
+        else
+        {
+            MarkDirty();
+        }
+        _lastSliderUndoTimestamp = now;
+    }
+
+    private void MarkDirty()
+    {
+        _hasUnsavedChanges = true;
+        if (BdUnsavedIndicator != null)
+        {
+            BdUnsavedIndicator.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ClearDirtyState()
+    {
+        _hasUnsavedChanges = false;
+        if (BdUnsavedIndicator != null)
+        {
+            BdUnsavedIndicator.Visibility = Visibility.Collapsed;
+        }
+        UpdateUndoRedoButtons();
+    }
+
+    private void UpdateUndoRedoButtons()
+    {
+        if (BtnUndo != null) BtnUndo.IsEnabled = _undoStack.Count > 0;
+        if (BtnRedo != null) BtnRedo.IsEnabled = _redoStack.Count > 0;
+    }
+
+    private void PerformUndo()
+    {
+        if (_undoStack.Count == 0) return;
+        try
+        {
+            string currentJson = JsonSerializer.Serialize(_theme);
+            string prevJson = _undoStack[^1];
+            _undoStack.RemoveAt(_undoStack.Count - 1);
+
+            var restored = JsonSerializer.Deserialize<ThemeConfig>(prevJson);
+            if (restored != null)
+            {
+                _redoStack.Add(currentJson);
+                RestoreThemeSnapshotInternal(restored);
+            }
+        }
+        catch { }
+        UpdateUndoRedoButtons();
+    }
+
+    private void PerformRedo()
+    {
+        if (_redoStack.Count == 0) return;
+        try
+        {
+            string currentJson = JsonSerializer.Serialize(_theme);
+            string nextJson = _redoStack[^1];
+            _redoStack.RemoveAt(_redoStack.Count - 1);
+
+            var restored = JsonSerializer.Deserialize<ThemeConfig>(nextJson);
+            if (restored != null)
+            {
+                _undoStack.Add(currentJson);
+                RestoreThemeSnapshotInternal(restored);
+            }
+        }
+        catch { }
+        UpdateUndoRedoButtons();
+    }
+
+    private void RestoreThemeSnapshotInternal(ThemeConfig restored)
+    {
+        string? prevSelectedId = _selectedWidget?.Id;
+        lock (_renderer.RenderLock)
+        {
+            _theme = restored;
+            _renderer.SetTheme(_theme);
+            _selectedWidget = (prevSelectedId != null ? _theme.Widgets.Find(w => w.Id == prevSelectedId) : null)
+                              ?? (_theme.Widgets.Count > 0 ? _theme.Widgets[0] : null);
+            _renderer.SelectedWidgetId = _selectedWidget?.Id;
+        }
+        MarkDirty();
+        SyncUiFromTheme();
+    }
+
+    private void BtnUndo_Click(object sender, RoutedEventArgs e) => PerformUndo();
+    private void BtnRedo_Click(object sender, RoutedEventArgs e) => PerformRedo();
+
+    #endregion
+
+    #region Inicialização de Listas, Sincronização de UI e Preview Zoom
+
+    private void PopulateStaticDropdowns()
+    {
+        _suppressUiEvents = true;
+        CmbMetricType.Items.Clear();
+        foreach (var item in MetricCatalog)
+        {
+            CmbMetricType.Items.Add(item.DisplayName);
+        }
+        CmbMetricType.SelectedIndex = 0;
+        _suppressUiEvents = false;
+    }
+
+    private void LoadStartupRegistryState()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", false);
+            bool hasEntry = key?.GetValue("OpenTRCC") != null;
+            _suppressUiEvents = true;
+            ChkStartWithWindows.IsChecked = hasEntry;
+            _suppressUiEvents = false;
+        }
+        catch { }
+    }
+
+    private void PopulateCloudResolutionOptions()
+    {
+        CmbCloudResolution.ItemsSource = TrccBinaryFormats.SupportedCloudResolutions;
+        SelectCloudResolution(_renderer.CanvasWidth, _renderer.CanvasHeight);
+    }
+
+    private void SelectCloudResolution(int width, int height)
+    {
+        if (TrccBinaryFormats.TryFindCloudResolution(width, height, out var exact) && exact != null)
+        {
+            CmbCloudResolution.SelectedItem = exact;
+            if (BdCloudResolutionNotice != null) BdCloudResolutionNotice.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            if (CmbCloudResolution.SelectedItem == null && TrccBinaryFormats.SupportedCloudResolutions.Count > 0)
+            {
+                CmbCloudResolution.SelectedItem = TrccBinaryFormats.SupportedCloudResolutions[2]; // 320x240 padrão
+            }
+            if (BdCloudResolutionNotice != null && TxtCloudCompatibilityHint != null)
+            {
+                BdCloudResolutionNotice.Visibility = Visibility.Visible;
+                TxtCloudCompatibilityHint.Text =
+                    $"A resolução atual da tela ({width} × {height}) não possui pasta dedicada conhecida no catálogo online. " +
+                    "Escolha abaixo uma pasta compatível para baixar o recurso — o formato da sua tela será preservado.";
+            }
+        }
+    }
+
+    private void SyncUiFromTheme()
+    {
+        if (!IsInitialized) return;
+        _suppressUiEvents = true;
+        try
+        {
+            TxtThemeName.Text = _theme.Name;
+            SliderBrightness.Value = _theme.Brightness;
+            TxtBrightnessVal.Text = $"{_theme.Brightness}%";
+
+            float dispAngle = (_theme.DisplayChassisRotationDegrees % 360f + 360f) % 360f;
+            if (MathF.Abs(dispAngle - 360f) < 0.05f) dispAngle = 0f;
+            if (SliderDisplayRot != null) SliderDisplayRot.Value = dispAngle;
+            if (TxtInputDisplayRot != null) TxtInputDisplayRot.Text = $"{dispAngle:0}";
+            if (ChassisRotateTransform != null) ChassisRotateTransform.Angle = dispAngle;
+
+            float imgAngle = _theme.GetEffectiveImageRotationDegrees();
+            if (SliderImageRot != null) SliderImageRot.Value = imgAngle;
+            if (TxtInputImageRot != null) TxtInputImageRot.Text = $"{imgAngle:0}";
+
+            CmbBackgroundStyle.SelectedIndex = Math.Clamp((int)_theme.BackgroundStyle, 0, 5);
+            if (CmbMediaFitMode != null) CmbMediaFitMode.SelectedIndex = Math.Clamp((int)_theme.BackgroundFitMode, 0, 4);
+            if (SliderMediaOffsetX != null) SliderMediaOffsetX.Value = Math.Clamp(_theme.BackgroundOffsetX, -100f, 100f);
+            if (SliderMediaOffsetY != null) SliderMediaOffsetY.Value = Math.Clamp(_theme.BackgroundOffsetY, -100f, 100f);
+            if (TxtMediaOffsetXVal != null) TxtMediaOffsetXVal.Text = $"{_theme.BackgroundOffsetX:0}%";
+            if (TxtMediaOffsetYVal != null) TxtMediaOffsetYVal.Text = $"{_theme.BackgroundOffsetY:0}%";
+            TxtMediaFilePath.Text = _theme.BackgroundMediaFile ?? "";
+            TxtVideoTrimStart.Text = _theme.VideoTrimStartSeconds.ToString("0.#", CultureInfo.InvariantCulture);
+            TxtVideoTrimDuration.Text = _theme.VideoTrimDurationSeconds.ToString("0.#", CultureInfo.InvariantCulture);
+            TxtBgColor.Text = _theme.BackgroundColorHex;
+            TxtAccentColor.Text = _theme.AccentColorHex;
+            UpdateColorSwatch(BdBgColorSwatch, _theme.BackgroundColorHex);
+            UpdateColorSwatch(BdAccentColorSwatch, _theme.AccentColorHex);
+            ChkLoopMedia.IsChecked = _theme.IsLoop;
+
+            CmbHudMask.SelectedIndex = Math.Clamp((int)_theme.HudMask, 0, 6);
+            TxtMaskFilePath.Text = _theme.MaskPngFile ?? "";
+            SliderMaskOpacity.Value = _theme.MaskOpacity;
+            TxtMaskOpacityVal.Text = $"{_theme.MaskOpacity}%";
+            CmbBezelMode.SelectedIndex = Math.Clamp(_theme.BezelMode, 0, 2);
+
+            ChkScreenCaptureMode.IsChecked = _theme.IsScreenCaptureMode;
+            TxtCapX.Text = _theme.ScreenCaptureX.ToString();
+            TxtCapY.Text = _theme.ScreenCaptureY.ToString();
+            TxtCapW.Text = _theme.ScreenCaptureWidth.ToString();
+            TxtCapH.Text = _theme.ScreenCaptureHeight.ToString();
+
+            SliderFps.Value = Math.Clamp(_theme.Fps, 10, 60);
+            TxtFpsTargetVal.Text = $"{_theme.Fps} FPS";
+            ChkBigEndianRgb565.IsChecked = _theme.IsBigEndianRgb565;
+            if (CmbDriverMode != null && _driver != null)
+            {
+                CmbDriverMode.SelectedIndex = Math.Clamp((int)_driver.Mode, 0, 3);
+            }
+
+            UpdateCanvasCoordinateBounds();
+            RefreshWidgetList();
+            UpdateHeaderBadges();
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+
+        RefreshPreviewImmediate();
+    }
+
+    private static void UpdateColorSwatch(Border? swatchBorder, string? hex)
+    {
+        if (swatchBorder == null || string.IsNullOrWhiteSpace(hex)) return;
+        try
+        {
+            if (SKColor.TryParse(hex.Trim(), out var sk))
+            {
+                swatchBorder.Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromArgb(sk.Alpha, sk.Red, sk.Green, sk.Blue));
+            }
+        }
+        catch { }
+    }
+
+    private void RefreshWidgetList()
+    {
+        bool prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            LstWidgets.ItemsSource = null;
+            LstWidgets.ItemsSource = _theme.Widgets;
+
+            if (_selectedWidget == null || !_theme.Widgets.Contains(_selectedWidget))
+            {
+                _selectedWidget = _theme.Widgets.Count > 0 ? _theme.Widgets[0] : null;
+            }
+
+            LstWidgets.SelectedItem = _selectedWidget;
+            _renderer.SelectedWidgetId = _selectedWidget?.Id;
+
+            if (TxtLayerCountBadge != null)
+            {
+                TxtLayerCountBadge.Text = _theme.Widgets.Count == 1 ? "1 elemento" : $"{_theme.Widgets.Count} elementos";
+            }
+
+            if (CmbWidgetSelector != null)
+            {
+                CmbWidgetSelector.Items.Clear();
+                for (int i = 0; i < _theme.Widgets.Count; i++)
+                {
+                    var w = _theme.Widgets[i];
+                    CmbWidgetSelector.Items.Add($"#{i + 1} — {w.DisplaySummary}");
+                }
+                if (_selectedWidget != null)
+                {
+                    int selIdx = _theme.Widgets.IndexOf(_selectedWidget);
+                    CmbWidgetSelector.SelectedIndex = selIdx;
+                }
+            }
+
+            UpdateWidgetControlValues();
+        }
+        finally
+        {
+            _suppressUiEvents = prevSuppress;
+        }
+    }
+
+    private void UpdateWidgetControlValues()
+    {
+        bool hasSelection = _selectedWidget != null;
+        if (BtnDuplicateWidget != null) BtnDuplicateWidget.IsEnabled = hasSelection;
+        if (BtnDeleteWidget != null) BtnDeleteWidget.IsEnabled = hasSelection;
+        if (BtnToggleWidgetVisible != null) BtnToggleWidgetVisible.IsEnabled = hasSelection;
+        if (BtnToggleWidgetLock != null) BtnToggleWidgetLock.IsEnabled = hasSelection;
+        if (BtnMoveWidgetUp != null) BtnMoveWidgetUp.IsEnabled = hasSelection;
+        if (BtnMoveWidgetDown != null) BtnMoveWidgetDown.IsEnabled = hasSelection;
+        if (PnlWidgetInspector != null) PnlWidgetInspector.IsEnabled = hasSelection;
+
+        if (_selectedWidget == null) return;
+
+        bool prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            if (BtnToggleWidgetVisible != null)
+            {
+                BtnToggleWidgetVisible.Content = _selectedWidget.IsVisible ? "Ocultar" : "Mostrar";
+            }
+            if (BtnToggleWidgetLock != null)
+            {
+                BtnToggleWidgetLock.Content = _selectedWidget.IsLocked ? "Desbloquear" : "Bloquear";
+            }
+
+            int metricIdx = Array.FindIndex(MetricCatalog, m => m.Metric == _selectedWidget.Metric);
+            CmbMetricType.SelectedIndex = metricIdx >= 0 ? metricIdx : 0;
+            CmbDisplayType.SelectedIndex = Math.Clamp((int)_selectedWidget.DisplayType, 0, 5);
+
+            TxtWidgetLabel.Text = _selectedWidget.Label;
+            TxtWidgetUnit.Text = _selectedWidget.Unit;
+            TxtWidgetCustomText.Text = _selectedWidget.CustomTextValue;
+            TxtWidgetColorHex.Text = _selectedWidget.ColorHex;
+            TxtWidgetSecondaryColorHex.Text = _selectedWidget.SecondaryColorHex;
+            UpdateColorSwatch(BdPrimaryColorSwatch, _selectedWidget.ColorHex);
+            UpdateColorSwatch(BdSecondaryColorSwatch, _selectedWidget.SecondaryColorHex);
+            ChkDynamicColor.IsChecked = _selectedWidget.UseDynamicTempColor;
+
+            int fontIdx = Array.FindIndex(FontFamilyCatalog, f =>
+                string.Equals(f, _selectedWidget.FontFamily, StringComparison.OrdinalIgnoreCase));
+            if (CmbFontFamily != null) CmbFontFamily.SelectedIndex = fontIdx >= 0 ? fontIdx : 0;
+            if (ChkWidgetBold != null) ChkWidgetBold.IsChecked = _selectedWidget.IsBold;
+            if (ChkWidgetShadow != null) ChkWidgetShadow.IsChecked = _selectedWidget.ShowShadow;
+
+            SliderX.Value = Math.Clamp(_selectedWidget.X, SliderX.Minimum, SliderX.Maximum);
+            SliderY.Value = Math.Clamp(_selectedWidget.Y, SliderY.Minimum, SliderY.Maximum);
+            TxtInputX.Text = $"{_selectedWidget.X:0}";
+            TxtInputY.Text = $"{_selectedWidget.Y:0}";
+
+            SliderRot.Value = Math.Clamp(_selectedWidget.RotationDegrees, SliderRot.Minimum, SliderRot.Maximum);
+            TxtInputRot.Text = $"{_selectedWidget.RotationDegrees:0}";
+
+            float scaleVal = _selectedWidget.Scale > 0 ? _selectedWidget.Scale : 1.0f;
+            SliderScale.Value = Math.Clamp(scaleVal, SliderScale.Minimum, SliderScale.Maximum);
+            TxtValScale.Text = $"{scaleVal:0.00}x";
+
+            SliderFontSize.Value = Math.Clamp(_selectedWidget.FontSize, SliderFontSize.Minimum, SliderFontSize.Maximum);
+
+            bool isGauge = _selectedWidget.DisplayType == WidgetDisplayType.CircularGauge ||
+                           _selectedWidget.DisplayType == WidgetDisplayType.DualRingGauge;
+            double rawRadius = isGauge ? _selectedWidget.GaugeRadius : _selectedWidget.Width;
+            double rawThick = isGauge ? _selectedWidget.GaugeThickness : _selectedWidget.Height;
+            SliderRadius.Value = Math.Clamp(rawRadius, SliderRadius.Minimum, SliderRadius.Maximum);
+            SliderThickness.Value = Math.Clamp(rawThick, SliderThickness.Minimum, SliderThickness.Maximum);
+
+            TxtValFontSize.Text = $"{_selectedWidget.FontSize:0} pt";
+            TxtValRadius.Text = $"{rawRadius:0} px";
+            TxtValThickness.Text = $"{rawThick:0} px";
+
+            if (CmbWidgetSelector != null && _theme.Widgets.Contains(_selectedWidget))
+            {
+                int idx = _theme.Widgets.IndexOf(_selectedWidget);
+                if (CmbWidgetSelector.SelectedIndex != idx)
+                {
+                    CmbWidgetSelector.SelectedIndex = idx;
+                }
+            }
+        }
+        finally
+        {
+            _suppressUiEvents = prevSuppress;
+        }
+    }
+
+    private void RbPreviewZoom_Checked(object sender, RoutedEventArgs e)
+    {
+        ApplyPreviewZoomMode();
+    }
+
+    private void ApplyPreviewZoomMode()
+    {
+        if (PreviewViewbox == null || _renderer == null) return;
+
+        if (RbZoom100?.IsChecked == true)
+        {
+            PreviewViewbox.Stretch = System.Windows.Media.Stretch.None;
+            PreviewViewbox.Width = double.NaN;
+            PreviewViewbox.Height = double.NaN;
+            PreviewViewbox.MaxHeight = double.PositiveInfinity;
+        }
+        else if (RbZoom150?.IsChecked == true)
+        {
+            PreviewViewbox.Stretch = System.Windows.Media.Stretch.Uniform;
+            PreviewViewbox.Width = _renderer.OutputWidth * 1.5 + 48;
+            PreviewViewbox.Height = _renderer.OutputHeight * 1.5 + 48;
+            PreviewViewbox.MaxHeight = double.PositiveInfinity;
+        }
+        else
+        {
+            PreviewViewbox.Stretch = System.Windows.Media.Stretch.Uniform;
+            PreviewViewbox.Width = double.NaN;
+            PreviewViewbox.Height = double.NaN;
+            PreviewViewbox.MaxHeight = 430;
+        }
+    }
+
+    private void CmbVirtualResolution_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _renderer == null || CmbVirtualResolution == null) return;
+        int idx = CmbVirtualResolution.SelectedIndex;
+        if (idx < 0 || idx >= VirtualResolutionPresets.Length) return;
+
+        RecordUndoSnapshot();
+
+        if (idx == 0)
+        {
+            if (_driver.DetectedProfile != null && _driver.DetectedProfile.Width > 0 && _driver.DetectedProfile.Height > 0)
+            {
+                _renderer.SetDeviceProfile(_driver.DetectedProfile);
+            }
+            else
+            {
+                _renderer.SetDeviceProfile(LcdDeviceCatalog.VirtualCanvasProfile);
+            }
+        }
+        else
+        {
+            var (vw, vh) = VirtualResolutionPresets[idx];
+            int wireW = 0;
+            int wireH = 0;
+            int wirePreRot = 0;
+
+            if (_driver.DetectedProfile is { } hw &&
+                ((vw == hw.Width && vh == hw.Height) || (vw == hw.EffectiveWireWidth && vh == hw.EffectiveWireHeight)))
+            {
+                wireW = hw.EffectiveWireWidth;
+                wireH = hw.EffectiveWireHeight;
+                wirePreRot = (vw == hw.Width && vh == hw.Height) ? hw.WirePreRotationDegrees : 0;
+            }
+
+            var simProfile = new LcdDeviceProfile(
+                $"sim-{vw}x{vh}",
+                $"Canvas simulado {vw} × {vh}",
+                vw,
+                vh,
+                LcdProtocolFamily.VirtualCanvas,
+                _theme.IsBigEndianRgb565 ? LcdPixelByteOrder.BigEndian : LcdPixelByteOrder.LittleEndian,
+                WireWidth: wireW,
+                WireHeight: wireH,
+                WirePreRotationDegrees: wirePreRot);
+            _renderer.SetDeviceProfile(simProfile);
+        }
+
+        SelectCloudResolution(_renderer.CanvasWidth, _renderer.CanvasHeight);
+        ApplyPreviewZoomMode();
+        SyncUiFromTheme();
+    }
+
+    private void UpdateCanvasCoordinateBounds()
+    {
+        if (_renderer == null) return;
+        int cw = Math.Max(64, _renderer.CanvasWidth);
+        int ch = Math.Max(64, _renderer.CanvasHeight);
+
+        if (SliderX != null) SliderX.Maximum = cw + 40;
+        if (SliderY != null) SliderY.Maximum = ch + 40;
+        if (SliderFontSize != null) SliderFontSize.Maximum = Math.Max(48, Math.Min(cw, ch) / 2);
+        if (SliderRadius != null) SliderRadius.Maximum = Math.Max(240, cw);
+        if (SliderThickness != null) SliderThickness.Maximum = Math.Max(100, ch);
+
+        if (TxtPositionSectionHeader != null)
+        {
+            TxtPositionSectionHeader.Text = $"POSIÇÃO FINA ({cw} × {ch} px)";
+        }
+        if (BtnCenterX != null)
+        {
+            BtnCenterX.Content = "Centro";
+            BtnCenterX.ToolTip = $"Centralizar horizontalmente ({cw / 2} px)";
+        }
+        if (BtnCenterY != null)
+        {
+            BtnCenterY.Content = "Centro";
+            BtnCenterY.ToolTip = $"Centralizar verticalmente ({ch / 2} px)";
+        }
+    }
+
+    #endregion
+
+    #region Drag & Drop Direto de Arquivos e Atalhos Globais de Teclado
+
+    private static readonly HashSet<string> SupportedDropExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".gif", ".zt", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".mkv", ".avi", ".mov", ".webm",
+        ".tr", ".lzt", ".json", ".dc"
+    };
+
+    private void Window_PreviewDragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) &&
+            e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files &&
+            files.Length > 0 &&
+            SupportedDropExtensions.Contains(Path.GetExtension(files[0])))
+        {
+            e.Effects = System.Windows.DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
+
+        e.Effects = System.Windows.DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) ||
+            e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files ||
+            files.Length == 0)
+        {
+            return;
+        }
+
+        string droppedPath = files[0];
+        if (!File.Exists(droppedPath)) return;
+
+        string ext = Path.GetExtension(droppedPath).ToLowerInvariant();
+        try
+        {
+            if (ext == ".json")
+            {
+                string json = File.ReadAllText(droppedPath);
+                var loaded = JsonSerializer.Deserialize<ThemeConfig>(json);
+                if (loaded != null)
+                {
+                    RecordUndoSnapshot(markDirty: false);
+                    ApplyThemeInstance(loaded);
+                    ClearDirtyState();
+                }
+            }
+            else if (ext is ".tr" or ".lzt")
+            {
+                string importDir = Path.Combine(AppContext.BaseDirectory, "ImportedThemes", Path.GetFileNameWithoutExtension(droppedPath));
+                var imported = TrccBinaryFormats.ImportTrPackage(droppedPath, importDir);
+                if (imported != null)
+                {
+                    RecordUndoSnapshot();
+                    ApplyThemeInstance(imported);
+                }
+            }
+            else if (ext == ".dc")
+            {
+                var loaded = TrccBinaryFormats.LoadFromTrccConfigDc(droppedPath);
+                if (loaded != null)
+                {
+                    RecordUndoSnapshot();
+                    ApplyThemeInstance(loaded);
+                }
+            }
+            else if (SupportedDropExtensions.Contains(ext))
+            {
+                RecordUndoSnapshot();
+                _theme.BackgroundMediaFile = droppedPath;
+                _theme.BackgroundStyle = BackgroundStylePreset.CustomMediaOrSolid;
+                TxtMediaFilePath.Text = droppedPath;
+                _suppressUiEvents = true;
+                CmbBackgroundStyle.SelectedIndex = 0;
+                _suppressUiEvents = false;
+                await ReloadVideoOrMediaAsync();
+                RefreshPreviewImmediate();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Não foi possível abrir o arquivo solto:\n{ex.Message}", "Arquivo", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+
+        if (ctrl && e.Key == Key.Z && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            PerformUndo();
+            e.Handled = true;
+            return;
+        }
+
+        if (ctrl && e.Key == Key.Y && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            PerformRedo();
+            e.Handled = true;
+            return;
+        }
+
+        if (ctrl && e.Key == Key.S)
+        {
+            BtnSaveTheme_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        if (Keyboard.FocusedElement is System.Windows.Controls.TextBox
+            or System.Windows.Controls.ComboBox
+            or System.Windows.Controls.Slider)
+        {
+            return;
+        }
+
+        if (_selectedWidget == null) return;
+
+        if (ctrl && e.Key == Key.D)
+        {
+            BtnDuplicateWidget_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Delete)
+        {
+            BtnDeleteWidget_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        if (!_selectedWidget.IsLocked &&
+            e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            RecordUndoSnapshot();
+            float step = shift ? 5f : 1f;
+            switch (e.Key)
+            {
+                case Key.Left: _selectedWidget.X -= step; break;
+                case Key.Right: _selectedWidget.X += step; break;
+                case Key.Up: _selectedWidget.Y -= step; break;
+                case Key.Down: _selectedWidget.Y += step; break;
+            }
+
+            _selectedWidget.X = Math.Clamp(_selectedWidget.X, -40f, _renderer.CanvasWidth + 40f);
+            _selectedWidget.Y = Math.Clamp(_selectedWidget.Y, -40f, _renderer.CanvasHeight + 40f);
+            UpdateWidgetControlValues();
+            LstWidgets.Items.Refresh();
+            RefreshPreviewImmediate();
+            e.Handled = true;
+        }
+    }
+
+    #endregion
+
+    #region Status de Conexão, Ultrawide Window e Loop de Renderização
+
+    private bool PresentUltrawideFrameOnUiThread(byte[] bgraPixels, int width, int height, LcdMonitorRect monitorBounds)
+    {
+        lock (_ultrawideFrameSync)
+        {
+            if (_ultrawideDispatchPending)
+            {
+                return false;
+            }
+
+            int byteCount = checked(width * height * 4);
+            if (_pendingUltrawideFrame == null || _pendingUltrawideFrame.Length != byteCount)
+            {
+                _pendingUltrawideFrame = new byte[byteCount];
+            }
+
+            Buffer.BlockCopy(bgraPixels, 0, _pendingUltrawideFrame, 0, byteCount);
+            _pendingUltrawideWidth = width;
+            _pendingUltrawideHeight = height;
+            _pendingUltrawideBounds = monitorBounds;
+            _ultrawideDispatchPending = true;
+        }
+
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            lock (_ultrawideFrameSync)
+            {
+                _ultrawideDispatchPending = false;
+            }
+            return false;
+        }
+
+        try
+        {
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                lock (_ultrawideFrameSync)
+                {
+                    try
+                    {
+                        if (_isClosingExplicit || _driver.Mode != LcdDriverMode.UltrawideMonitor || !_driver.IsRunning)
+                        {
+                            CloseUltrawideWindowOnUiThread();
+                            return;
+                        }
+
+                        if (_ultrawideWindow == null || _ultrawideWindow.IsClosed)
+                        {
+                            _ultrawideWindow = new UltrawideDisplayWindow();
+                            _ultrawideWindow.Closed += (_, _) => _ultrawideWindow = null;
+                        }
+
+                        _ultrawideWindow.PresentFrame(
+                            _pendingUltrawideFrame!,
+                            _pendingUltrawideWidth,
+                            _pendingUltrawideHeight,
+                            _pendingUltrawideBounds);
+                    }
+                    finally
+                    {
+                        _ultrawideDispatchPending = false;
+                    }
+                }
+            }));
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            lock (_ultrawideFrameSync)
+            {
+                _ultrawideDispatchPending = false;
+            }
+            return false;
+        }
+    }
+
+    private void CloseUltrawideWindowOnUiThread()
+    {
+        if (_ultrawideWindow != null)
+        {
+            try { _ultrawideWindow.Close(); } catch { }
+            _ultrawideWindow = null;
+        }
+    }
+
+    private void UpdateHeaderBadges()
+    {
+        if (TxtHeaderFpsBadge != null)
+        {
+            TxtHeaderFpsBadge.Text = $"{_theme.Fps} FPS • Brilho {_theme.Brightness}%";
+        }
+        if (TxtHeaderDriverBadge != null && _driver != null)
+        {
+            TxtHeaderDriverBadge.Text = _driver.IsRunning
+                ? _driver.StatusSummary
+                : $"Prévia Local • {_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
+        }
+        UpdateOverviewDeviceStatus();
+    }
+
+    private void ApplyDetectedDriverProfile()
+    {
+        if (_driver.Mode != LcdDriverMode.UltrawideMonitor)
+        {
+            CloseUltrawideWindowOnUiThread();
+        }
+
+        // Respeita simulação manual se o usuário escolheu explicitamente outra resolução na barra de prévia
+        if (CmbVirtualResolution != null && CmbVirtualResolution.SelectedIndex > 0)
+        {
+            UpdateCanvasCoordinateBounds();
+            return;
+        }
+
+        if (_driver.DetectedProfile == null || _driver.DetectedProfile.Width <= 0 || _driver.DetectedProfile.Height <= 0)
+        {
+            UpdateCanvasCoordinateBounds();
+            return;
+        }
+
+        _renderer.SetDeviceProfile(_driver.DetectedProfile);
+        SelectCloudResolution(_renderer.CanvasWidth, _renderer.CanvasHeight);
+        ApplyPreviewZoomMode();
+        SyncUiFromTheme();
+    }
+
+    private void UpdateOverviewDeviceStatus()
+    {
+        if (TxtOverviewDeviceStatus == null || _driver == null) return;
+
+        var diag = _driver.GetDiagnostics();
+        var stateBrush = diag.ConnectionState switch
+        {
+            LcdConnectionState.Streaming or LcdConnectionState.TransportReady =>
+                diag.IsTransmissionPaused ? BrushTempWarn : BrushStateReady,
+            LcdConnectionState.DeviceDetected or LcdConnectionState.HandshakeVerified or LcdConnectionState.UnsupportedVariant =>
+                BrushTempWarn,
+            LcdConnectionState.Faulted => BrushTempAlert,
+            _ => BrushStateIdle
+        };
+
+        OverviewStatusDot.Fill = stateBrush;
+        if (HeaderStatusDot != null)
+        {
+            HeaderStatusDot.Fill = stateBrush;
+        }
+
+        string pauseLabel = diag.IsTransmissionPaused ? "Retomar USB" : "Pausar USB";
+        if (BtnOverviewPauseResume != null)
+        {
+            BtnOverviewPauseResume.Content = pauseLabel;
+            BtnOverviewPauseResume.IsEnabled = _driver.IsRunning;
+        }
+        if (BtnToggleUsbPause != null)
+        {
+            BtnToggleUsbPause.Content = diag.IsTransmissionPaused
+                ? "Retomar Envio ao Hardware"
+                : "Pausar Envio ao Hardware";
+        }
+
+        switch (diag.ConnectionState)
+        {
+            case LcdConnectionState.Streaming:
+                TxtOverviewDeviceStatus.Text = diag.IsTransmissionPaused
+                    ? $"Envio pausado • {diag.ProfileName}"
+                    : $"Transmitindo ao vivo • {diag.ProfileName}";
+                TxtOverviewDeviceDetail.Text = $"{diag.StatusSummary} • {diag.FramesSent:N0} quadros enviados ao display.";
+                break;
+
+            case LcdConnectionState.TransportReady:
+                TxtOverviewDeviceStatus.Text = $"Display identificado e pronto • {diag.ProfileName}";
+                TxtOverviewDeviceDetail.Text = diag.StatusSummary;
+                break;
+
+            case LcdConnectionState.UnsupportedVariant:
+                TxtOverviewDeviceStatus.Text = "Dispositivo detectado com bloqueio preventivo";
+                TxtOverviewDeviceDetail.Text = diag.LastError ?? diag.StatusSummary;
+                break;
+
+            case LcdConnectionState.DeviceDetected:
+            case LcdConnectionState.HandshakeVerified:
+                TxtOverviewDeviceStatus.Text = "Verificando comunicação com o display…";
+                TxtOverviewDeviceDetail.Text = "O driver iniciou e aguarda confirmação do modelo pelo cabo USB.";
+                break;
+
+            case LcdConnectionState.Faulted:
+                TxtOverviewDeviceStatus.Text = "Falha de comunicação com o display";
+                TxtOverviewDeviceDetail.Text = diag.LastError ?? "Verifique o cabo USB e clique em Reconectar Display USB.";
+                break;
+
+            default:
+                TxtOverviewDeviceStatus.Text = "Modo de criação local (nenhum display USB ativo)";
+                TxtOverviewDeviceDetail.Text = "Você pode criar, pré-visualizar e salvar temas normalmente. Ao conectar o USB, o envio iniciará sozinho.";
+                break;
+        }
+
+        if (TxtBenchDiagnosticsLive != null)
+        {
+            string monitorInfo = diag.SecondaryMonitorBounds is { } rect ? $" | Monitor: {rect}" : "";
+            string errInfo = !string.IsNullOrWhiteSpace(diag.LastError) ? $"\nAviso: {diag.LastError}" : "";
+            TxtBenchDiagnosticsLive.Text =
+                $"Estado: {diag.ConnectionState} ({diag.DriverModeName}) | ID: {diag.FormattedVidPid} | {diag.FormattedPmSub}\n" +
+                $"Perfil: {diag.ProfileName} ({diag.ActiveWidth}×{diag.ActiveHeight}){monitorInfo} | Enviados: {diag.FramesSent:N0} | Descartados: {diag.DroppedFrames:N0}{errInfo}";
+        }
+    }
+
+    private void InitializeSystemTray()
+    {
+        System.Drawing.Icon trayIcon = System.Drawing.SystemIcons.Application;
+        try
+        {
+            string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            if (File.Exists(icoPath))
+            {
+                trayIcon = new System.Drawing.Icon(icoPath);
+            }
+        }
+        catch { }
+
+        _notifyIcon = new System.Windows.Forms.NotifyIcon
+        {
+            Icon = trayIcon,
+            Visible = true,
+            Text = "OpenTRCC • Thermalright LCD Studio"
+        };
+
+        var contextMenu = new System.Windows.Forms.ContextMenuStrip();
+        contextMenu.Items.Add("Abrir OpenTRCC", null, (_, _) => ShowAndRestore());
+        contextMenu.Items.Add("Girar Tela 90°", null, (_, _) => CycleRotation());
+        contextMenu.Items.Add("Próximo Tema Pronto", null, (_, _) => AdvanceCarouselTheme());
+        contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        contextMenu.Items.Add("Sair do OpenTRCC", null, (_, _) => ExitApplication());
+
+        _notifyIcon.ContextMenuStrip = contextMenu;
+        _notifyIcon.DoubleClick += (_, _) => ShowAndRestore();
+    }
+
+    private void LoadApplicationVisuals()
+    {
+        try
+        {
+            string baseDir = AppContext.BaseDirectory;
+            string icoPath = Path.Combine(baseDir, "Assets", "app_icon.ico");
+            string logoPath = Path.Combine(baseDir, "Assets", "app_logo.png");
+
+            if (File.Exists(icoPath))
+            {
+                using var fs = File.OpenRead(icoPath);
+                var decoder = BitmapDecoder.Create(fs, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                if (decoder.Frames.Count > 0)
+                {
+                    var bestFrame = decoder.Frames[0];
+                    foreach (var frame in decoder.Frames)
+                    {
+                        if (frame.PixelWidth >= bestFrame.PixelWidth)
+                        {
+                            bestFrame = frame;
+                        }
+                    }
+                    Icon = bestFrame;
+                }
+            }
+            else if (File.Exists(logoPath))
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(logoPath, UriKind.Absolute);
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                Icon = bmp;
+            }
+
+            if (File.Exists(logoPath) && ImgHeaderLogo.Source == null)
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(logoPath, UriKind.Absolute);
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                ImgHeaderLogo.Source = bmp;
+            }
+        }
+        catch { }
+    }
+
+    private void ShowAndRestore()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        _isWindowActiveForPreview = true;
+        RefreshPreviewImmediate();
+    }
+
+    private void CycleRotation()
+    {
+        float nextAngle = (_theme.GetEffectiveImageRotationDegrees() + 90f) % 360f;
+        _theme.SetEffectiveImageRotationDegrees(nextAngle);
+        if (Dispatcher.CheckAccess())
+        {
+            SyncUiFromTheme();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(new Action(SyncUiFromTheme));
+        }
+    }
+
+    private void AdvanceCarouselTheme()
+    {
+        _carouselIndex = (_carouselIndex + 1) % _builtInPresets.Count;
+        ApplyThemeInstance(_builtInPresets[_carouselIndex]);
+    }
+
+    private void ApplyThemeInstance(ThemeConfig newTheme)
+    {
+        float prevDisplayAngle = _theme.DisplayChassisRotationDegrees;
+        float prevImageAngle = _theme.GetEffectiveImageRotationDegrees();
+        int prevBrightness = _theme.Brightness;
+        bool prevBigEndian = _theme.IsBigEndianRgb565;
+
+        lock (_renderer.RenderLock)
+        {
+            _theme = newTheme.Clone();
+            _theme.DisplayChassisRotationDegrees = prevDisplayAngle;
+            _theme.SetEffectiveImageRotationDegrees(prevImageAngle);
+            _theme.Brightness = prevBrightness;
+            _theme.IsBigEndianRgb565 = prevBigEndian || (_driver?.DetectedProfile?.IsBigEndianRgb565 ?? false);
+            _renderer.SetTheme(_theme);
+            _selectedWidget = _theme.Widgets.Count > 0 ? _theme.Widgets[0] : null;
+            _renderer.SelectedWidgetId = _selectedWidget?.Id;
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            SyncUiFromTheme();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(new Action(SyncUiFromTheme));
+        }
+    }
+
+    private void UpdatePreviewImage(byte[] previewPixels)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => UpdatePreviewImage(previewPixels)));
+            return;
+        }
+
+        try
+        {
+            int previewWidth = _renderer.OutputWidth;
+            int previewHeight = _renderer.OutputHeight;
+            if (previewPixels.Length < previewWidth * previewHeight * 4)
+            {
+                return;
+            }
+
+            TxtPreviewResolution.Text = $"{_renderer.CanvasWidth} × {_renderer.CanvasHeight} px";
+            if (LcdPreviewImage.Width != previewWidth || LcdPreviewImage.Height != previewHeight)
+            {
+                LcdPreviewImage.Width = previewWidth;
+                LcdPreviewImage.Height = previewHeight;
+            }
+
+            if (_previewWriteableBitmap == null ||
+                _previewWriteableBitmap.PixelWidth != previewWidth ||
+                _previewWriteableBitmap.PixelHeight != previewHeight)
+            {
+                _previewWriteableBitmap = new WriteableBitmap(
+                    previewWidth,
+                    previewHeight,
+                    96, 96,
+                    System.Windows.Media.PixelFormats.Bgra32,
+                    null);
+                LcdPreviewImage.Source = _previewWriteableBitmap;
+            }
+
+            _previewWriteableBitmap.WritePixels(
+                new Int32Rect(0, 0, previewWidth, previewHeight),
+                previewPixels,
+                previewWidth * 4,
+                0);
+        }
+        catch { }
+    }
+
+    private void RefreshPreviewImmediate()
+    {
+        try
+        {
+            var metrics = _telemetry?.CurrentMetrics ?? new HardwareMetrics();
+            _ = _renderer.RenderFrame(metrics);
+            byte[] previewPixels = _renderer.GetPreviewBgraBytes();
+            UpdatePreviewImage(previewPixels);
+        }
+        catch { }
+    }
+
+    private async Task RenderingLoopAsync()
+    {
+        var token = _renderCts.Token;
+        string logDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenTRCC");
+        string logPath = Path.Combine(logDir, "render_loop.log");
+        try
+        {
+            Directory.CreateDirectory(logDir);
+            File.WriteAllText(logPath, $"[{DateTime.Now:O}] RenderingLoopAsync started.\n");
+        }
+        catch { }
+
+        while (!token.IsCancellationRequested)
+        {
+            int frameIntervalMs = 1000 / Math.Clamp(_theme.Fps, 10, 60);
+            try
+            {
+                if (_isCarouselEnabled && (DateTime.UtcNow - _lastCarouselSwitch).TotalSeconds >= _carouselIntervalSeconds)
+                {
+                    _lastCarouselSwitch = DateTime.UtcNow;
+                    AdvanceCarouselTheme();
+                }
+
+                var metrics = _telemetry.CurrentMetrics;
+                byte[] rgb565 = _renderer.RenderFrame(metrics);
+
+                if (_driver.IsRunning && !_driver.IsTransmissionPaused)
+                {
+                    if (_driver.Mode == LcdDriverMode.HighResolutionHid && _driver.DetectedProfile is { } hidProfile)
+                    {
+                        if (hidProfile.HidFrameEncoding == LcdHidFrameEncoding.Rgb565BigEndian)
+                        {
+                            _driver.SendHighResolutionRgb565Frame(rgb565);
+                        }
+                        else
+                        {
+                            byte[] jpeg = _renderer.RenderJpegFrame(hidProfile.MaxJpegBytes);
+                            _driver.SendHighResolutionJpegFrame(jpeg);
+                        }
+                    }
+                    else if (_driver.Mode == LcdDriverMode.UltrawideMonitor)
+                    {
+                        byte[] bgra = _renderer.GetPhysicalBgraBytes();
+                        _driver.SendUltrawideBgraFrame(bgra, _renderer.WireWidth, _renderer.WireHeight);
+                    }
+                    else
+                    {
+                        _driver.SendFrame(rgb565);
+                    }
+                }
+
+                if (_isWindowActiveForPreview)
+                {
+                    byte[] previewPixels = _renderer.GetPreviewBgraBytes();
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        UpdatePreviewImage(previewPixels);
+                        TxtCpuLive.Text = $"{metrics.CpuTemperature:0.#} °C • {metrics.CpuUsage:0}%";
+                        TxtCpuLive.Foreground = metrics.CpuTemperature >= 80f ? BrushTempAlert : (metrics.CpuTemperature >= 70f ? BrushTempWarn : BrushTextNeutral);
+                        TxtCpuSubLive.Text = $"{metrics.CpuClockMhz:0} MHz • {metrics.CpuPowerWatts:0.#} W";
+
+                        TxtGpuLive.Text = $"{metrics.GpuTemperature:0.#} °C • {metrics.GpuUsage:0}%";
+                        TxtGpuLive.Foreground = metrics.GpuTemperature >= 82f ? BrushTempAlert : (metrics.GpuTemperature >= 72f ? BrushTempWarn : BrushTextNeutral);
+                        TxtGpuSubLive.Text = $"{metrics.GpuClockMhz:0} MHz • {metrics.GpuPowerWatts:0.#} W";
+
+                        TxtRamLive.Text = $"{metrics.RamUsagePercent:0}% ({metrics.RamUsedGb:0.1} GB)";
+                        TxtDiskLive.Text = $"SSD: {metrics.DiskTemperature:0.#} °C • {metrics.DiskReadMbPerSec + metrics.DiskWriteMbPerSec:0.1} MB/s";
+                        TxtNetLive.Text = $"↓ {metrics.NetDownloadKbPerSec:0} KB/s • ↑ {metrics.NetUploadKbPerSec:0} KB/s";
+                        TxtFramesSentLive.Text = $"Quadros enviados: {_driver.FramesSentCount:N0}";
+                        TxtHeaderDriverBadge.Text = _driver.IsRunning
+                            ? _driver.StatusSummary
+                            : $"Prévia Local • {_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
+
+                        if ((DateTime.UtcNow - _lastOverviewStatusRefresh).TotalSeconds >= 1)
+                        {
+                            _lastOverviewStatusRefresh = DateTime.UtcNow;
+                            if (CmbVirtualResolution != null &&
+                                CmbVirtualResolution.SelectedIndex == 0 &&
+                                _driver.DetectedProfile != null &&
+                                _driver.DetectedProfile.Width > 0 &&
+                                _driver.DetectedProfile.Height > 0 &&
+                                (_renderer.OutputWidth != _driver.DetectedProfile.Width ||
+                                 _renderer.OutputHeight != _driver.DetectedProfile.Height ||
+                                 _renderer.WireWidth != _driver.DetectedProfile.EffectiveWireWidth ||
+                                 _renderer.WireHeight != _driver.DetectedProfile.EffectiveWireHeight ||
+                                 _renderer.WirePreRotationDegrees != _driver.DetectedProfile.WirePreRotationDegrees))
+                            {
+                                ApplyDetectedDriverProfile();
+                            }
+                            UpdateOverviewDeviceStatus();
+                        }
+                    }));
+                }
+            }
+            catch (Exception ex)
+            {
+                try { File.AppendAllText(logPath, $"[{DateTime.Now:O}] Render loop error: {ex}\n"); } catch { }
+            }
+
+            try
+            {
+                await Task.Delay(frameIntervalMs, token);
+            }
+            catch (TaskCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    #endregion
+
+    #region Interação Direta no Preview (Mover, Redimensionar Pelas Alças, Girar Pela Bolinha & Scroll)
+
+    private System.Windows.Point GetCanvasPosition(System.Windows.Point previewPosition)
+    {
+        double width = Math.Max(1, LcdPreviewImage.ActualWidth);
+        double height = Math.Max(1, LcdPreviewImage.ActualHeight);
+        float physX = (float)(previewPosition.X * _renderer.OutputWidth / width);
+        float physY = (float)(previewPosition.Y * _renderer.OutputHeight / height);
+        var (cx, cy) = _renderer.MapPhysicalToCanvas(physX, physY);
+        return new System.Windows.Point(cx, cy);
+    }
+
+    private void BeginGizmoInteraction(TelemetryWidgetConfig widget, WidgetGizmoHandle handle, float canvasX, float canvasY)
+    {
+        _selectedWidget = widget;
+        _renderer.SelectedWidgetId = widget.Id;
+        _activeGizmoHandle = handle;
+        _gestureUndoCaptured = false;
+        _dragStartCanvas = new System.Windows.Point(canvasX, canvasY);
+        _dragStartWidgetX = widget.X;
+        _dragStartWidgetY = widget.Y;
+        _dragStartWidgetScale = widget.Scale > 0 ? widget.Scale : 1.0f;
+        _dragStartGaugeRadius = widget.GaugeRadius;
+        _dragStartFontSize = widget.FontSize > 0 ? widget.FontSize : 15f;
+
+        float dx = canvasX - widget.X;
+        float dy = canvasY - widget.Y;
+        _dragStartDistFromCenter = MathF.Max(8f, MathF.Sqrt(dx * dx + dy * dy));
+
+        var (lx, ly) = LcdRenderer.MapCanvasToWidgetLocal(widget, canvasX, canvasY);
+        _dragStartLocalAbsX = MathF.Max(6f, MathF.Abs(lx));
+        _dragStartLocalAbsY = MathF.Max(6f, MathF.Abs(ly));
+
+        LcdPreviewImage.CaptureMouse();
+
+        _suppressUiEvents = true;
+        LstWidgets.SelectedItem = widget;
+        if (RightInspectorTabs != null && RightInspectorTabs.SelectedIndex != 0)
+        {
+            RightInspectorTabs.SelectedIndex = 0;
+        }
+        _suppressUiEvents = false;
+        UpdateWidgetControlValues();
+        RefreshPreviewImmediate();
+    }
+
+    private System.Windows.Input.Cursor ResolveGizmoCursor(WidgetGizmoHandle handle)
+    {
+        if (handle == WidgetGizmoHandle.RotateKnob)
+        {
+            return System.Windows.Input.Cursors.Hand;
+        }
+        if (handle == WidgetGizmoHandle.BodyMove)
+        {
+            return System.Windows.Input.Cursors.SizeAll;
+        }
+        if (handle == WidgetGizmoHandle.None)
+        {
+            return System.Windows.Input.Cursors.Arrow;
+        }
+
+        float totalAngle = (_theme.DisplayChassisRotationDegrees +
+                            _theme.GetEffectiveImageRotationDegrees() +
+                            (_selectedWidget?.RotationDegrees ?? 0f)) % 360f;
+        if (totalAngle < 0) totalAngle += 360f;
+
+        float baseAxis = handle switch
+        {
+            WidgetGizmoHandle.Left or WidgetGizmoHandle.Right => 0f,
+            WidgetGizmoHandle.TopLeft or WidgetGizmoHandle.BottomRight => 45f,
+            WidgetGizmoHandle.Top or WidgetGizmoHandle.Bottom => 90f,
+            WidgetGizmoHandle.TopRight or WidgetGizmoHandle.BottomLeft => 135f,
+            _ => 0f
+        };
+
+        float effective = (baseAxis + totalAngle) % 180f;
+        return effective switch
+        {
+            >= 22.5f and < 67.5f => System.Windows.Input.Cursors.SizeNWSE,
+            >= 67.5f and < 112.5f => System.Windows.Input.Cursors.SizeNS,
+            >= 112.5f and < 157.5f => System.Windows.Input.Cursors.SizeNESW,
+            _ => System.Windows.Input.Cursors.SizeWE
+        };
+    }
+
+    private void LcdPreviewImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var pos = e.GetPosition(LcdPreviewImage);
+        var canvasPos = GetCanvasPosition(pos);
+        float canvasX = (float)canvasPos.X;
+        float canvasY = (float)canvasPos.Y;
+
+        if (e.ClickCount == 2 && _selectedWidget != null && !_selectedWidget.IsLocked)
+        {
+            RecordUndoSnapshot();
+            _selectedWidget.X = Math.Clamp(canvasX, -40f, _renderer.CanvasWidth + 40f);
+            _selectedWidget.Y = Math.Clamp(canvasY, -40f, _renderer.CanvasHeight + 40f);
+            UpdateWidgetControlValues();
+            LstWidgets.Items.Refresh();
+            RefreshPreviewImmediate();
+            return;
+        }
+
+        // 1. Prioriza alças de redimensionamento e bolinha de rotação do elemento já selecionado
+        if (_selectedWidget != null && !_selectedWidget.IsLocked && _selectedWidget.IsVisible)
+        {
+            var gizmoHit = _renderer.HitTestSelectedGizmo(canvasX, canvasY);
+            if (gizmoHit != WidgetGizmoHandle.None)
+            {
+                BeginGizmoInteraction(_selectedWidget, gizmoHit, canvasX, canvasY);
+                LcdPreviewImage.Cursor = ResolveGizmoCursor(gizmoHit);
+                return;
+            }
+        }
+
+        // 2. Testa clique sobre qualquer outro widget visível e desbloqueado
+        var hit = _renderer.HitTestWidget(canvasX, canvasY);
+        if (hit != null)
+        {
+            BeginGizmoInteraction(hit, WidgetGizmoHandle.BodyMove, canvasX, canvasY);
+            LcdPreviewImage.Cursor = System.Windows.Input.Cursors.SizeAll;
+            return;
+        }
+
+        // 3. Clique no fundo vazio desmarca a caixa de seleção para visualizar limpo
+        _activeGizmoHandle = WidgetGizmoHandle.None;
+        _selectedWidget = null;
+        _renderer.SelectedWidgetId = null;
+        _suppressUiEvents = true;
+        LstWidgets.SelectedItem = null;
+        _suppressUiEvents = false;
+        UpdateWidgetControlValues();
+        LcdPreviewImage.Cursor = System.Windows.Input.Cursors.Arrow;
+        RefreshPreviewImmediate();
+    }
+
+    private void LcdPreviewImage_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var pos = e.GetPosition(LcdPreviewImage);
+        var canvasPos = GetCanvasPosition(pos);
+        float canvasX = (float)canvasPos.X;
+        float canvasY = (float)canvasPos.Y;
+
+        var hit = _renderer.HitTestWidget(canvasX, canvasY);
+        if (hit != null)
+        {
+            _selectedWidget = hit;
+            _renderer.SelectedWidgetId = hit.Id;
+            _isRotatingWidget = !hit.IsLocked;
+            _gestureUndoCaptured = false;
+            if (_isRotatingWidget)
+            {
+                LcdPreviewImage.CaptureMouse();
+            }
+
+            _suppressUiEvents = true;
+            LstWidgets.SelectedItem = hit;
+            _suppressUiEvents = false;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+        else if (_selectedWidget != null && !_selectedWidget.IsLocked && _selectedWidget.IsVisible)
+        {
+            _isRotatingWidget = true;
+            _gestureUndoCaptured = false;
+            LcdPreviewImage.CaptureMouse();
+        }
+    }
+
+    private void LcdPreviewImage_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        var pos = e.GetPosition(LcdPreviewImage);
+        var canvasPos = GetCanvasPosition(pos);
+        float canvasX = (float)canvasPos.X;
+        float canvasY = (float)canvasPos.Y;
+        TxtCursorCoords.Text = $"X: {Math.Clamp(canvasX, 0, _renderer.CanvasWidth):0} | Y: {Math.Clamp(canvasY, 0, _renderer.CanvasHeight):0}";
+
+        if (_activeGizmoHandle != WidgetGizmoHandle.None &&
+            _selectedWidget != null &&
+            !_selectedWidget.IsLocked &&
+            e.LeftButton == MouseButtonState.Pressed)
+        {
+            if (!_gestureUndoCaptured)
+            {
+                RecordUndoSnapshot();
+                _gestureUndoCaptured = true;
+            }
+
+            bool shiftHeld = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            float maxDim = Math.Max(240f, Math.Max(_renderer.CanvasWidth, _renderer.CanvasHeight));
+            float curScale = _selectedWidget.Scale > 0 ? _selectedWidget.Scale : 1.0f;
+
+            switch (_activeGizmoHandle)
+            {
+                case WidgetGizmoHandle.BodyMove:
+                {
+                    float dx = (float)(canvasPos.X - _dragStartCanvas.X);
+                    float dy = (float)(canvasPos.Y - _dragStartCanvas.Y);
+                    float newX = _dragStartWidgetX + dx;
+                    float newY = _dragStartWidgetY + dy;
+
+                    if (ChkSnapGrid.IsChecked == true && !shiftHeld)
+                    {
+                        newX = MathF.Round(newX / 5f) * 5f;
+                        newY = MathF.Round(newY / 5f) * 5f;
+                    }
+
+                    _selectedWidget.X = Math.Clamp(newX, -40f, _renderer.CanvasWidth + 40f);
+                    _selectedWidget.Y = Math.Clamp(newY, -40f, _renderer.CanvasHeight + 40f);
+                    LstWidgets.Items.Refresh();
+                    break;
+                }
+
+                case WidgetGizmoHandle.RotateKnob:
+                {
+                    float dx = canvasX - _selectedWidget.X;
+                    float dy = canvasY - _selectedWidget.Y;
+                    float angle = MathF.Atan2(dy, dx) * 180f / MathF.PI;
+                    angle = (angle + 450f) % 360f;
+                    if (shiftHeld)
+                    {
+                        angle = MathF.Round(angle / 15f) * 15f;
+                    }
+                    _selectedWidget.RotationDegrees = MathF.Round(angle) % 360f;
+                    break;
+                }
+
+                case WidgetGizmoHandle.TopLeft:
+                case WidgetGizmoHandle.TopRight:
+                case WidgetGizmoHandle.BottomLeft:
+                case WidgetGizmoHandle.BottomRight:
+                {
+                    float dx = canvasX - _selectedWidget.X;
+                    float dy = canvasY - _selectedWidget.Y;
+                    float dist = MathF.Max(6f, MathF.Sqrt(dx * dx + dy * dy));
+                    float ratio = dist / _dragStartDistFromCenter;
+                    _selectedWidget.Scale = Math.Clamp(_dragStartWidgetScale * ratio, 0.30f, 3.50f);
+                    break;
+                }
+
+                case WidgetGizmoHandle.Left:
+                case WidgetGizmoHandle.Right:
+                {
+                    var (lx, _) = LcdRenderer.MapCanvasToWidgetLocal(_selectedWidget, canvasX, canvasY);
+                    float absLx = MathF.Max(8f, MathF.Abs(lx));
+                    if (_selectedWidget.DisplayType is WidgetDisplayType.CircularGauge or WidgetDisplayType.DualRingGauge)
+                    {
+                        _selectedWidget.GaugeRadius = Math.Clamp(absLx / curScale, 16f, maxDim * 0.8f);
+                    }
+                    else if (_selectedWidget.DisplayType is WidgetDisplayType.BarMeter or WidgetDisplayType.MiniSparkline or WidgetDisplayType.DigitalCard)
+                    {
+                        _selectedWidget.Width = Math.Clamp((absLx * 2f) / curScale, 36f, maxDim * 1.2f);
+                    }
+                    else
+                    {
+                        float ratio = absLx / _dragStartLocalAbsX;
+                        _selectedWidget.Scale = Math.Clamp(_dragStartWidgetScale * ratio, 0.30f, 3.50f);
+                    }
+                    break;
+                }
+
+                case WidgetGizmoHandle.Top:
+                case WidgetGizmoHandle.Bottom:
+                {
+                    var (_, ly) = LcdRenderer.MapCanvasToWidgetLocal(_selectedWidget, canvasX, canvasY);
+                    float absLy = MathF.Max(6f, MathF.Abs(ly));
+                    if (_selectedWidget.DisplayType is WidgetDisplayType.CircularGauge or WidgetDisplayType.DualRingGauge)
+                    {
+                        float ratio = absLy / _dragStartLocalAbsY;
+                        _selectedWidget.GaugeRadius = Math.Clamp(_dragStartGaugeRadius * ratio, 16f, maxDim * 0.8f);
+                    }
+                    else if (_selectedWidget.DisplayType is WidgetDisplayType.BarMeter or WidgetDisplayType.MiniSparkline or WidgetDisplayType.DigitalCard)
+                    {
+                        _selectedWidget.Height = Math.Clamp((absLy * 2f) / curScale, 14f, maxDim);
+                    }
+                    else
+                    {
+                        float ratio = absLy / _dragStartLocalAbsY;
+                        _selectedWidget.FontSize = Math.Clamp(_dragStartFontSize * ratio, 8f, 96f);
+                    }
+                    break;
+                }
+            }
+
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+            return;
+        }
+
+        if (_isRotatingWidget && _selectedWidget != null && !_selectedWidget.IsLocked && e.RightButton == MouseButtonState.Pressed)
+        {
+            if (!_gestureUndoCaptured)
+            {
+                RecordUndoSnapshot();
+                _gestureUndoCaptured = true;
+            }
+
+            float dx = canvasX - _selectedWidget.X;
+            float dy = canvasY - _selectedWidget.Y;
+            float angle = MathF.Atan2(dy, dx) * 180f / MathF.PI;
+            angle = (angle + 450f) % 360f;
+
+            if ((Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift)
+            {
+                angle = MathF.Round(angle / 15f) * 15f;
+            }
+
+            _selectedWidget.RotationDegrees = MathF.Round(angle) % 360f;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+            return;
+        }
+
+        // Atualiza dinamicamente o cursor do mouse conforme a alça sob o ponteiro
+        var hoverGizmo = _renderer.HitTestSelectedGizmo(canvasX, canvasY);
+        if (hoverGizmo != WidgetGizmoHandle.None)
+        {
+            LcdPreviewImage.Cursor = ResolveGizmoCursor(hoverGizmo);
+        }
+        else if (_renderer.HitTestWidget(canvasX, canvasY) != null)
+        {
+            LcdPreviewImage.Cursor = System.Windows.Input.Cursors.SizeAll;
+        }
+        else
+        {
+            LcdPreviewImage.Cursor = System.Windows.Input.Cursors.Arrow;
+        }
+    }
+
+    private void LcdPreviewImage_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_activeGizmoHandle != WidgetGizmoHandle.None)
+        {
+            _activeGizmoHandle = WidgetGizmoHandle.None;
+            _gestureUndoCaptured = false;
+            if (!_isRotatingWidget)
+            {
+                LcdPreviewImage.ReleaseMouseCapture();
+            }
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void LcdPreviewImage_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isRotatingWidget)
+        {
+            _isRotatingWidget = false;
+            _gestureUndoCaptured = false;
+            if (_activeGizmoHandle == WidgetGizmoHandle.None)
+            {
+                LcdPreviewImage.ReleaseMouseCapture();
+            }
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void LcdPreviewImage_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_selectedWidget == null || _selectedWidget.IsLocked) return;
+        RecordUndoSnapshot();
+
+        float delta = e.Delta > 0 ? 0.05f : -0.05f;
+        if (Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift))
+        {
+            float pxDelta = e.Delta > 0 ? 2f : -2f;
+            float maxDim = Math.Max(240f, _renderer.CanvasWidth);
+            if (_selectedWidget.DisplayType == WidgetDisplayType.CircularGauge ||
+                _selectedWidget.DisplayType == WidgetDisplayType.DualRingGauge)
+            {
+                _selectedWidget.GaugeRadius = Math.Clamp(_selectedWidget.GaugeRadius + pxDelta, 16f, maxDim * 0.75f);
+            }
+            else
+            {
+                _selectedWidget.Width = Math.Clamp(_selectedWidget.Width + pxDelta * 2f, 20f, maxDim);
+            }
+        }
+        else
+        {
+            float curScale = _selectedWidget.Scale > 0 ? _selectedWidget.Scale : 1.0f;
+            _selectedWidget.Scale = Math.Clamp(curScale + delta, 0.30f, 3.50f);
+        }
+
+        UpdateWidgetControlValues();
+        RefreshPreviewImmediate();
+        e.Handled = true;
+    }
+
+    private void ChkEditorGrid_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_renderer != null)
+        {
+            _renderer.ShowEditorGrid = ChkShowGrid.IsChecked == true;
+            RefreshPreviewImmediate();
+        }
+    }
+
+    #endregion
+
+    #region Brilho, Orientação, Temas Prontos e Arquivos (Aba 1)
+
+    private void SliderBrightness_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        RecordThrottledUndoSnapshot();
+        _theme.Brightness = (int)Math.Round(SliderBrightness.Value);
+        if (TxtBrightnessVal != null) TxtBrightnessVal.Text = $"{_theme.Brightness}%";
+        UpdateHeaderBadges();
+        RefreshPreviewImmediate();
+    }
+
+    private void ApplyDisplayChassisRotation(float degrees, bool recordUndo)
+    {
+        if (_theme == null) return;
+        float normalized = (degrees % 360f + 360f) % 360f;
+        if (MathF.Abs(normalized - 360f) < 0.05f) normalized = 0f;
+        if (recordUndo) RecordUndoSnapshot();
+        else RecordThrottledUndoSnapshot();
+
+        _theme.DisplayChassisRotationDegrees = normalized;
+        if (ChassisRotateTransform != null)
+        {
+            ChassisRotateTransform.Angle = normalized;
+        }
+
+        bool prev = _suppressUiEvents;
+        _suppressUiEvents = true;
+        if (SliderDisplayRot != null) SliderDisplayRot.Value = normalized;
+        if (TxtInputDisplayRot != null) TxtInputDisplayRot.Text = $"{normalized:0}";
+        _suppressUiEvents = prev;
+    }
+
+    private void SliderDisplayRot_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        ApplyDisplayChassisRotation((float)Math.Round(SliderDisplayRot.Value), recordUndo: false);
+    }
+
+    private void BtnQuickDisplayRot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && TryParseFlexibleFloat(btn.Tag?.ToString(), out float angle))
+        {
+            ApplyDisplayChassisRotation(angle, recordUndo: true);
+        }
+    }
+
+    private void TxtInputDisplayRot_LostFocus(object sender, RoutedEventArgs e) => CommitManualDisplayRot();
+    private void TxtInputDisplayRot_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) CommitManualDisplayRot();
+    }
+
+    private void CommitManualDisplayRot()
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        if (TryParseFlexibleFloat(TxtInputDisplayRot.Text, out float angle))
+        {
+            ApplyDisplayChassisRotation(angle, recordUndo: true);
+        }
+    }
+
+    private void ApplyImageContentRotation(float degrees, bool recordUndo)
+    {
+        if (_theme == null || _renderer == null) return;
+        if (recordUndo) RecordUndoSnapshot();
+        else RecordThrottledUndoSnapshot();
+
+        int prevCw = _renderer.CanvasWidth;
+        int prevCh = _renderer.CanvasHeight;
+
+        _theme.SetEffectiveImageRotationDegrees(degrees);
+        float normalized = _theme.GetEffectiveImageRotationDegrees();
+
+        bool prev = _suppressUiEvents;
+        _suppressUiEvents = true;
+        if (SliderImageRot != null) SliderImageRot.Value = normalized;
+        if (TxtInputImageRot != null) TxtInputImageRot.Text = $"{normalized:0}";
+        _suppressUiEvents = prev;
+
+        RefreshPreviewImmediate();
+        if (_renderer.CanvasWidth != prevCw || _renderer.CanvasHeight != prevCh)
+        {
+            UpdateCanvasCoordinateBounds();
+            UpdateWidgetControlValues();
+            LstWidgets.Items.Refresh();
+        }
+    }
+
+    private void SliderImageRot_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        ApplyImageContentRotation((float)Math.Round(SliderImageRot.Value), recordUndo: false);
+    }
+
+    private void BtnQuickImageRot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && TryParseFlexibleFloat(btn.Tag?.ToString(), out float angle))
+        {
+            ApplyImageContentRotation(angle, recordUndo: true);
+        }
+    }
+
+    private void TxtInputImageRot_LostFocus(object sender, RoutedEventArgs e) => CommitManualImageRot();
+    private void TxtInputImageRot_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) CommitManualImageRot();
+    }
+
+    private void CommitManualImageRot()
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        if (TryParseFlexibleFloat(TxtInputImageRot.Text, out float angle))
+        {
+            ApplyImageContentRotation(angle, recordUndo: true);
+        }
+    }
+
+    private void BtnPresetTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn &&
+            int.TryParse(btn.Tag?.ToString(), out int presetIdx))
+        {
+            var freshPresets = ThemeConfig.GetBuiltInPresets();
+            if (presetIdx >= 0 && presetIdx < freshPresets.Count)
+            {
+                RecordUndoSnapshot();
+                ApplyThemeInstance(freshPresets[presetIdx]);
+            }
+        }
+    }
+
+    private void TxtThemeName_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        _theme.Name = TxtThemeName.Text.Trim();
+        MarkDirty();
+    }
+
+    private void ChkEnableCarousel_Changed(object sender, RoutedEventArgs e)
+    {
+        _isCarouselEnabled = ChkEnableCarousel.IsChecked == true;
+        _lastCarouselSwitch = DateTime.UtcNow;
+    }
+
+    private void SliderCarouselSeconds_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _carouselIntervalSeconds = Math.Max(5, (int)Math.Round(SliderCarouselSeconds.Value));
+        if (TxtCarouselInterval != null)
+        {
+            TxtCarouselInterval.Text = $"{_carouselIntervalSeconds} segundos";
+        }
+    }
+
+    private void BtnSaveTheme_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Salvar Tema do Display (.json)",
+            Filter = "Arquivo de Tema JSON (*.json)|*.json",
+            FileName = $"{(string.IsNullOrWhiteSpace(_theme.Name) ? "MeuTema" : _theme.Name).Replace(' ', '_')}.json"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            string json = JsonSerializer.Serialize(_theme, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(dlg.FileName, json);
+            ClearDirtyState();
+            System.Windows.MessageBox.Show("Tema salvo com sucesso!", "Tema Salvo", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void BtnLoadTheme_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Abrir Tema (.json)",
+            Filter = "Arquivo de Tema JSON (*.json)|*.json"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                string json = File.ReadAllText(dlg.FileName);
+                var loaded = JsonSerializer.Deserialize<ThemeConfig>(json);
+                if (loaded != null)
+                {
+                    RecordUndoSnapshot(markDirty: false);
+                    ApplyThemeInstance(loaded);
+                    ClearDirtyState();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show($"Erro ao ler JSON:\n{ex.Message}", "Erro", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+    }
+
+    private void BtnImportTr_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Importar Pacote de Tema Thermalright (.tr / .lzt)",
+            Filter = "Pacotes de Tema Thermalright (*.tr;*.lzt)|*.tr;*.lzt|Todos os Arquivos (*.*)|*.*"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            string importDir = Path.Combine(AppContext.BaseDirectory, "ImportedThemes", Path.GetFileNameWithoutExtension(dlg.FileName));
+            var imported = TrccBinaryFormats.ImportTrPackage(dlg.FileName, importDir);
+            if (imported != null)
+            {
+                RecordUndoSnapshot();
+                ApplyThemeInstance(imported);
+                System.Windows.MessageBox.Show(
+                    $"Pacote '{imported.Name}' importado e adaptado à sua tela!\nArquivos extraídos em: {importDir}",
+                    "Importação Concluída",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(
+                    "O arquivo selecionado não pôde ser lido como um pacote .tr válido.",
+                    "Erro na Importação",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private void BtnExportTr_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exportar Pacote de Tema (.tr)",
+            Filter = "Pacote de Tema Thermalright (*.tr)|*.tr",
+            FileName = $"{(string.IsNullOrWhiteSpace(_theme.Name) ? "Tema" : _theme.Name).Replace(' ', '_')}.tr"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            byte packageMagic = _driver.DetectedProfile?.TrccPackageMagic ?? TrccBinaryFormats.MagicByte320x240;
+            bool ok = TrccBinaryFormats.ExportTrPackage(dlg.FileName, _theme, _renderer.GetCleanCanvasBitmap(), packageMagic);
+            if (ok)
+            {
+                System.Windows.MessageBox.Show(
+                    "Pacote .tr exportado com sucesso!",
+                    "Exportação .tr",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+    }
+
+    private void BtnLoadConfigDc_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Selecionar config1.dc de uma pasta de tema TRCC",
+            Filter = "Configuração de Tema TRCC (config1.dc;*.dc)|config1.dc;*.dc"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            var loaded = TrccBinaryFormats.LoadFromTrccConfigDc(dlg.FileName);
+            if (loaded != null)
+            {
+                RecordUndoSnapshot();
+                ApplyThemeInstance(loaded);
+            }
+            else
+            {
+                System.Windows.MessageBox.Show("Não foi possível ler o arquivo config1.dc selecionado.", "Aviso", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+
+    private List<TrccBinaryFormats.OfficialThemeEntry> _detectedOfficialThemes = new();
+
+    private void RefreshOfficialThemesList()
+    {
+        _detectedOfficialThemes = TrccBinaryFormats.ScanOfficialThemes();
+        if (CmbOfficialThemes == null) return;
+
+        bool prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            CmbOfficialThemes.Items.Clear();
+            foreach (var entry in _detectedOfficialThemes)
+            {
+                CmbOfficialThemes.Items.Add(entry.Name);
+            }
+
+            if (TxtOfficialThemesFoundCount != null)
+            {
+                TxtOfficialThemesFoundCount.Text = $"{_detectedOfficialThemes.Count} encontrados";
+            }
+
+            if (_detectedOfficialThemes.Count > 0)
+            {
+                CmbOfficialThemes.SelectedIndex = 0;
+                if (BtnApplyOfficialTheme != null) BtnApplyOfficialTheme.IsEnabled = true;
+            }
+            else
+            {
+                CmbOfficialThemes.Items.Add("Nenhuma pasta legada encontrada automaticamente");
+                CmbOfficialThemes.SelectedIndex = 0;
+                if (BtnApplyOfficialTheme != null) BtnApplyOfficialTheme.IsEnabled = false;
+            }
+        }
+        finally
+        {
+            _suppressUiEvents = prevSuppress;
+        }
+    }
+
+    private void BtnApplyOfficialTheme_Click(object sender, RoutedEventArgs e)
+    {
+        int idx = CmbOfficialThemes.SelectedIndex;
+        if (idx >= 0 && idx < _detectedOfficialThemes.Count)
+        {
+            var entry = _detectedOfficialThemes[idx];
+            var loaded = TrccBinaryFormats.LoadFromTrccConfigDc(entry.ConfigDcPath);
+            if (loaded != null)
+            {
+                RecordUndoSnapshot();
+                loaded.Name = entry.Name;
+                ApplyThemeInstance(loaded);
+            }
+        }
+    }
+
+    private void BtnRefreshOfficialThemes_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshOfficialThemesList();
+    }
+
+    private void CmbOfficialThemes_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+    }
+
+    #endregion
+
+    #region Editor da Tela: Chips Rápidos, Camadas, Tipografia & Cores (Aba 2)
+
+    private void LstWidgets_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        if (LstWidgets.SelectedItem is TelemetryWidgetConfig w)
+        {
+            _selectedWidget = w;
+            _renderer.SelectedWidgetId = w.Id;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void CmbWidgetSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        int idx = CmbWidgetSelector.SelectedIndex;
+        if (idx >= 0 && idx < _theme.Widgets.Count)
+        {
+            _selectedWidget = _theme.Widgets[idx];
+            _renderer.SelectedWidgetId = _selectedWidget.Id;
+            _suppressUiEvents = true;
+            LstWidgets.SelectedItem = _selectedWidget;
+            _suppressUiEvents = false;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void BtnQuickAddWidget_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button btn) return;
+        string kind = btn.Tag?.ToString() ?? "";
+
+        float cx = _renderer.CanvasWidth / 2f;
+        float cy = _renderer.CanvasHeight / 2f;
+        float stagger = (_theme.Widgets.Count % 5 - 2) * 10f;
+
+        TelemetryWidgetConfig widget = kind switch
+        {
+            "CpuTemp" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.CpuTemperature,
+                DisplayType = WidgetDisplayType.CircularGauge,
+                Label = "CPU",
+                Unit = "°C",
+                X = cx + stagger,
+                Y = cy + stagger,
+                ColorHex = "#00F0FF",
+                UseDynamicTempColor = true
+            },
+            "GpuTemp" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.GpuTemperature,
+                DisplayType = WidgetDisplayType.CircularGauge,
+                Label = "GPU",
+                Unit = "°C",
+                X = cx + stagger,
+                Y = cy + stagger,
+                ColorHex = "#FF2E93",
+                UseDynamicTempColor = true
+            },
+            "CpuLoad" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.CpuUsage,
+                DisplayType = WidgetDisplayType.BarMeter,
+                Label = "CPU LOAD",
+                Unit = "%",
+                X = cx,
+                Y = cy + stagger,
+                Width = 128f,
+                Height = 20f,
+                ColorHex = "#38BDF8",
+                UseDynamicTempColor = false
+            },
+            "Ram" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.RamUsage,
+                DisplayType = WidgetDisplayType.DigitalCard,
+                Label = "MEMÓRIA",
+                Unit = "%",
+                X = cx + stagger,
+                Y = cy + stagger,
+                Width = 96f,
+                Height = 42f,
+                ColorHex = "#A855F7",
+                UseDynamicTempColor = false
+            },
+            "Pump" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.PumpFanRpm,
+                DisplayType = WidgetDisplayType.DigitalCard,
+                Label = "BOMBA",
+                Unit = "RPM",
+                X = cx + stagger,
+                Y = cy + stagger,
+                Width = 104f,
+                Height = 42f,
+                ColorHex = "#10B981",
+                UseDynamicTempColor = false
+            },
+            "Sparkline" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.CpuTemperature,
+                DisplayType = WidgetDisplayType.MiniSparkline,
+                Label = "HISTÓRICO CPU",
+                Unit = "°C",
+                X = cx,
+                Y = cy + stagger,
+                Width = 140f,
+                Height = 52f,
+                ColorHex = "#10B981",
+                UseDynamicTempColor = false
+            },
+            "Clock" => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.Time,
+                DisplayType = WidgetDisplayType.TextOnly,
+                Label = "",
+                Unit = "",
+                X = cx,
+                Y = Math.Max(26f, _renderer.CanvasHeight * 0.14f),
+                FontSize = 22f,
+                ColorHex = "#F8FAFC",
+                UseDynamicTempColor = false
+            },
+            _ => new TelemetryWidgetConfig
+            {
+                Metric = MetricType.CustomText,
+                DisplayType = WidgetDisplayType.TextOnly,
+                Label = "",
+                CustomTextValue = "MEU SETUP",
+                X = cx,
+                Y = cy + stagger,
+                FontSize = 16f,
+                ColorHex = "#38BDF8",
+                UseDynamicTempColor = false
+            }
+        };
+
+        RecordUndoSnapshot();
+        lock (_renderer.RenderLock)
+        {
+            _theme.Widgets.Add(widget);
+        }
+        _selectedWidget = widget;
+        RefreshWidgetList();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnAddWidget_Click(object sender, RoutedEventArgs e)
+    {
+        RecordUndoSnapshot();
+        var newWidget = new TelemetryWidgetConfig
+        {
+            Metric = MetricType.CpuUsage,
+            DisplayType = WidgetDisplayType.DigitalCard,
+            Label = "CPU LOAD",
+            Unit = "%",
+            X = _renderer.CanvasWidth / 2f,
+            Y = _renderer.CanvasHeight / 2f,
+            Width = 92f,
+            Height = 40f,
+            ColorHex = "#38BDF8",
+            UseDynamicTempColor = false
+        };
+        lock (_renderer.RenderLock)
+        {
+            _theme.Widgets.Add(newWidget);
+        }
+        _selectedWidget = newWidget;
+        RefreshWidgetList();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnDuplicateWidget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null) return;
+        RecordUndoSnapshot();
+        var clone = _selectedWidget.Clone();
+        clone.IsLocked = false;
+        clone.X = Math.Min(_renderer.CanvasWidth + 20f, clone.X + 15f);
+        clone.Y = Math.Min(_renderer.CanvasHeight + 20f, clone.Y + 15f);
+        lock (_renderer.RenderLock)
+        {
+            _theme.Widgets.Add(clone);
+        }
+        _selectedWidget = clone;
+        RefreshWidgetList();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnToggleWidgetVisible_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null) return;
+        RecordUndoSnapshot();
+        _selectedWidget.IsVisible = !_selectedWidget.IsVisible;
+        UpdateWidgetControlValues();
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnToggleWidgetLock_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null) return;
+        RecordUndoSnapshot();
+        _selectedWidget.IsLocked = !_selectedWidget.IsLocked;
+        UpdateWidgetControlValues();
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnMoveWidgetUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null) return;
+        RecordUndoSnapshot();
+        lock (_renderer.RenderLock)
+        {
+            int idx = _theme.Widgets.IndexOf(_selectedWidget);
+            if (idx > 0)
+            {
+                _theme.Widgets.RemoveAt(idx);
+                _theme.Widgets.Insert(idx - 1, _selectedWidget);
+            }
+        }
+        RefreshWidgetList();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnMoveWidgetDown_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null) return;
+        RecordUndoSnapshot();
+        lock (_renderer.RenderLock)
+        {
+            int idx = _theme.Widgets.IndexOf(_selectedWidget);
+            if (idx >= 0 && idx < _theme.Widgets.Count - 1)
+            {
+                _theme.Widgets.RemoveAt(idx);
+                _theme.Widgets.Insert(idx + 1, _selectedWidget);
+            }
+        }
+        RefreshWidgetList();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnDeleteWidget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null) return;
+        RecordUndoSnapshot();
+        lock (_renderer.RenderLock)
+        {
+            _theme.Widgets.Remove(_selectedWidget);
+            _selectedWidget = _theme.Widgets.Count > 0 ? _theme.Widgets[0] : null;
+        }
+        RefreshWidgetList();
+        RefreshPreviewImmediate();
+    }
+
+    private void CmbMetricType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        int idx = CmbMetricType.SelectedIndex;
+        if (idx >= 0 && idx < MetricCatalog.Length)
+        {
+            RecordUndoSnapshot();
+            var entry = MetricCatalog[idx];
+            _selectedWidget.Metric = entry.Metric;
+            _selectedWidget.Label = entry.DefaultLabel;
+            _selectedWidget.Unit = entry.DefaultUnit;
+            UpdateWidgetControlValues();
+            LstWidgets.Items.Refresh();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void CmbDisplayType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordUndoSnapshot();
+        _selectedWidget.DisplayType = (WidgetDisplayType)Math.Clamp(CmbDisplayType.SelectedIndex, 0, 5);
+        UpdateWidgetControlValues();
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void CmbFontFamily_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null || CmbFontFamily == null) return;
+        int idx = CmbFontFamily.SelectedIndex;
+        if (idx >= 0 && idx < FontFamilyCatalog.Length)
+        {
+            RecordUndoSnapshot();
+            _selectedWidget.FontFamily = FontFamilyCatalog[idx];
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void ChkWidgetTypography_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordUndoSnapshot();
+        if (ChkWidgetBold != null) _selectedWidget.IsBold = ChkWidgetBold.IsChecked == true;
+        if (ChkWidgetShadow != null) _selectedWidget.ShowShadow = ChkWidgetShadow.IsChecked == true;
+        RefreshPreviewImmediate();
+    }
+
+    private void TxtWidgetProps_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        _selectedWidget.Label = TxtWidgetLabel.Text;
+        _selectedWidget.Unit = TxtWidgetUnit.Text;
+        _selectedWidget.CustomTextValue = TxtWidgetCustomText.Text;
+
+        if (!string.IsNullOrWhiteSpace(TxtWidgetColorHex.Text))
+        {
+            _selectedWidget.ColorHex = TxtWidgetColorHex.Text.Trim();
+            UpdateColorSwatch(BdPrimaryColorSwatch, _selectedWidget.ColorHex);
+        }
+        if (TxtWidgetSecondaryColorHex != null && !string.IsNullOrWhiteSpace(TxtWidgetSecondaryColorHex.Text))
+        {
+            _selectedWidget.SecondaryColorHex = TxtWidgetSecondaryColorHex.Text.Trim();
+            UpdateColorSwatch(BdSecondaryColorSwatch, _selectedWidget.SecondaryColorHex);
+        }
+
+        MarkDirty();
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void SliderPosition_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordThrottledUndoSnapshot();
+        _selectedWidget.X = (float)SliderX.Value;
+        _selectedWidget.Y = (float)SliderY.Value;
+        if (TxtInputX != null) TxtInputX.Text = $"{_selectedWidget.X:0}";
+        if (TxtInputY != null) TxtInputY.Text = $"{_selectedWidget.Y:0}";
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnNudgePos_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null || sender is not System.Windows.Controls.Button btn) return;
+        RecordUndoSnapshot();
+        string tag = btn.Tag?.ToString() ?? "";
+
+        switch (tag)
+        {
+            case "X:-5": _selectedWidget.X -= 5f; break;
+            case "X:-1": _selectedWidget.X -= 1f; break;
+            case "X:Center": _selectedWidget.X = _renderer.CanvasWidth / 2f; break;
+            case "X:+1": _selectedWidget.X += 1f; break;
+            case "X:+5": _selectedWidget.X += 5f; break;
+            case "Y:-5": _selectedWidget.Y -= 5f; break;
+            case "Y:-1": _selectedWidget.Y -= 1f; break;
+            case "Y:Center": _selectedWidget.Y = _renderer.CanvasHeight / 2f; break;
+            case "Y:+1": _selectedWidget.Y += 1f; break;
+            case "Y:+5": _selectedWidget.Y += 5f; break;
+        }
+
+        _selectedWidget.X = Math.Clamp(_selectedWidget.X, -40f, _renderer.CanvasWidth + 40f);
+        _selectedWidget.Y = Math.Clamp(_selectedWidget.Y, -40f, _renderer.CanvasHeight + 40f);
+
+        UpdateWidgetControlValues();
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void TxtInputCoords_LostFocus(object sender, RoutedEventArgs e)
+    {
+        CommitManualCoordinateInputs();
+    }
+
+    private void TxtInputCoords_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitManualCoordinateInputs();
+        }
+    }
+
+    private static bool TryParseFlexibleFloat(string? raw, out float value)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            value = 0f;
+            return false;
+        }
+
+        string normalized = raw.Trim().Replace(',', '.');
+        return float.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    }
+
+    private void CommitManualCoordinateInputs()
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordUndoSnapshot();
+        if (TryParseFlexibleFloat(TxtInputX.Text, out float x))
+        {
+            _selectedWidget.X = Math.Clamp(x, -40f, _renderer.CanvasWidth + 40f);
+        }
+        if (TryParseFlexibleFloat(TxtInputY.Text, out float y))
+        {
+            _selectedWidget.Y = Math.Clamp(y, -40f, _renderer.CanvasHeight + 40f);
+        }
+        UpdateWidgetControlValues();
+        LstWidgets.Items.Refresh();
+        RefreshPreviewImmediate();
+    }
+
+    private void SliderRot_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordThrottledUndoSnapshot();
+        _selectedWidget.RotationDegrees = (float)SliderRot.Value;
+        if (TxtInputRot != null) TxtInputRot.Text = $"{_selectedWidget.RotationDegrees:0}";
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnQuickAngle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null || sender is not System.Windows.Controls.Button btn) return;
+        if (float.TryParse(btn.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out float angle))
+        {
+            RecordUndoSnapshot();
+            _selectedWidget.RotationDegrees = angle;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void BtnNudgeAngle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null || sender is not System.Windows.Controls.Button btn) return;
+        if (float.TryParse(btn.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out float delta))
+        {
+            RecordUndoSnapshot();
+            float newAngle = (_selectedWidget.RotationDegrees + delta + 360f) % 360f;
+            _selectedWidget.RotationDegrees = newAngle;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void TxtInputRot_LostFocus(object sender, RoutedEventArgs e)
+    {
+        CommitManualRotationInput();
+    }
+
+    private void TxtInputRot_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitManualRotationInput();
+        }
+    }
+
+    private void CommitManualRotationInput()
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        if (TryParseFlexibleFloat(TxtInputRot.Text, out float angle))
+        {
+            RecordUndoSnapshot();
+            _selectedWidget.RotationDegrees = (angle % 360f + 360f) % 360f;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void SliderScale_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordThrottledUndoSnapshot();
+        _selectedWidget.Scale = (float)SliderScale.Value;
+        if (TxtValScale != null) TxtValScale.Text = $"{_selectedWidget.Scale:0.00}x";
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnPresetScale_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null || sender is not System.Windows.Controls.Button btn) return;
+        if (float.TryParse(btn.Tag?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
+        {
+            RecordUndoSnapshot();
+            _selectedWidget.Scale = scale;
+            UpdateWidgetControlValues();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void SliderSizeProps_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordThrottledUndoSnapshot();
+        _selectedWidget.FontSize = (float)SliderFontSize.Value;
+        if (TxtValFontSize != null) TxtValFontSize.Text = $"{_selectedWidget.FontSize:0} pt";
+
+        bool isGauge = _selectedWidget.DisplayType == WidgetDisplayType.CircularGauge ||
+                       _selectedWidget.DisplayType == WidgetDisplayType.DualRingGauge;
+        if (isGauge)
+        {
+            _selectedWidget.GaugeRadius = (float)SliderRadius.Value;
+            _selectedWidget.GaugeThickness = (float)SliderThickness.Value;
+        }
+        else
+        {
+            _selectedWidget.Width = (float)SliderRadius.Value;
+            _selectedWidget.Height = (float)SliderThickness.Value;
+        }
+
+        if (TxtValRadius != null) TxtValRadius.Text = $"{SliderRadius.Value:0} px";
+        if (TxtValThickness != null) TxtValThickness.Text = $"{SliderThickness.Value:0} px";
+
+        MarkDirty();
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnQuickColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedWidget == null || sender is not System.Windows.Controls.Button btn) return;
+        RecordUndoSnapshot();
+        string hex = btn.Tag?.ToString() ?? "#00F0FF";
+        _selectedWidget.ColorHex = hex;
+        _selectedWidget.UseDynamicTempColor = false;
+        UpdateWidgetControlValues();
+        RefreshPreviewImmediate();
+    }
+
+    private void ChkDynamicColor_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _selectedWidget == null) return;
+        RecordUndoSnapshot();
+        _selectedWidget.UseDynamicTempColor = ChkDynamicColor.IsChecked == true;
+        RefreshPreviewImmediate();
+    }
+
+    #endregion
+
+    #region Fundo, Mídia, Molduras e Recorte FFmpeg (Aba 3)
+
+    private void CmbBackgroundStyle_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        RecordUndoSnapshot();
+        _theme.BackgroundStyle = (BackgroundStylePreset)Math.Clamp(CmbBackgroundStyle.SelectedIndex, 0, 5);
+        if (_theme.BackgroundStyle != BackgroundStylePreset.CustomMediaOrSolid)
+        {
+            _renderer.ClearBackgroundMedia();
+        }
+        RefreshPreviewImmediate();
+    }
+
+    private void CmbMediaFitMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null || CmbMediaFitMode == null) return;
+        RecordUndoSnapshot();
+        _theme.BackgroundFitMode = (MediaFitMode)Math.Clamp(CmbMediaFitMode.SelectedIndex, 0, 4);
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnQuickFitMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_theme == null || sender is not System.Windows.Controls.Button btn) return;
+        if (int.TryParse(btn.Tag?.ToString(), out int idx))
+        {
+            RecordUndoSnapshot();
+            _theme.BackgroundFitMode = (MediaFitMode)Math.Clamp(idx, 0, 4);
+            bool prev = _suppressUiEvents;
+            _suppressUiEvents = true;
+            if (CmbMediaFitMode != null) CmbMediaFitMode.SelectedIndex = Math.Clamp(idx, 0, 4);
+            _suppressUiEvents = prev;
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void SliderMediaOffset_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        RecordThrottledUndoSnapshot();
+        if (SliderMediaOffsetX != null) _theme.BackgroundOffsetX = (float)Math.Round(SliderMediaOffsetX.Value);
+        if (SliderMediaOffsetY != null) _theme.BackgroundOffsetY = (float)Math.Round(SliderMediaOffsetY.Value);
+        if (TxtMediaOffsetXVal != null) TxtMediaOffsetXVal.Text = $"{_theme.BackgroundOffsetX:0}%";
+        if (TxtMediaOffsetYVal != null) TxtMediaOffsetYVal.Text = $"{_theme.BackgroundOffsetY:0}%";
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnResetMediaOffset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_theme == null) return;
+        RecordUndoSnapshot();
+        _theme.BackgroundOffsetX = 0f;
+        _theme.BackgroundOffsetY = 0f;
+        bool prev = _suppressUiEvents;
+        _suppressUiEvents = true;
+        if (SliderMediaOffsetX != null) SliderMediaOffsetX.Value = 0;
+        if (SliderMediaOffsetY != null) SliderMediaOffsetY.Value = 0;
+        if (TxtMediaOffsetXVal != null) TxtMediaOffsetXVal.Text = "0%";
+        if (TxtMediaOffsetYVal != null) TxtMediaOffsetYVal.Text = "0%";
+        _suppressUiEvents = prev;
+        RefreshPreviewImmediate();
+    }
+
+    private async void BtnBrowseMedia_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Escolher Vídeo, GIF, Animação .zt ou Imagem de Fundo",
+            Filter = "Todas as Mídias (*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.webp)|*.mp4;*.gif;*.zt;*.mkv;*.avi;*.mov;*.webm;*.png;*.jpg;*.jpeg;*.webp|Animação Thermalright (*.zt)|*.zt|Vídeos (*.mp4;*.mkv;*.avi;*.mov;*.webm)|*.mp4;*.mkv;*.avi;*.mov;*.webm|GIF Animado (*.gif)|*.gif|Imagens (*.png;*.jpg;*.webp)|*.png;*.jpg;*.jpeg;*.webp"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            RecordUndoSnapshot();
+            string file = dlg.FileName;
+            TxtMediaFilePath.Text = file;
+            _theme.BackgroundMediaFile = file;
+            _theme.BackgroundStyle = BackgroundStylePreset.CustomMediaOrSolid;
+            _suppressUiEvents = true;
+            CmbBackgroundStyle.SelectedIndex = 0;
+            _suppressUiEvents = false;
+
+            await ReloadVideoOrMediaAsync();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void BtnClearMedia_Click(object sender, RoutedEventArgs e)
+    {
+        RecordUndoSnapshot();
+        _renderer.ClearBackgroundMedia();
+        TxtMediaFilePath.Text = "";
+        RefreshPreviewImmediate();
+    }
+
+    private async void BtnApplyVideoTrim_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_theme.BackgroundMediaFile) || !File.Exists(_theme.BackgroundMediaFile))
+        {
+            System.Windows.MessageBox.Show("Escolha primeiro um arquivo de vídeo ou GIF.", "Aviso", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        RecordUndoSnapshot();
+        if (TryParseFlexibleFloat(TxtVideoTrimStart.Text, out float start))
+            _theme.VideoTrimStartSeconds = Math.Max(0f, start);
+        if (TryParseFlexibleFloat(TxtVideoTrimDuration.Text, out float dur))
+            _theme.VideoTrimDurationSeconds = Math.Clamp(dur, 0.5f, 60f);
+
+        _theme.BackgroundStyle = BackgroundStylePreset.CustomMediaOrSolid;
+        _suppressUiEvents = true;
+        CmbBackgroundStyle.SelectedIndex = 0;
+        _suppressUiEvents = false;
+        await ReloadVideoOrMediaAsync();
+        RefreshPreviewImmediate();
+    }
+
+    private async Task ReloadVideoOrMediaAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_theme.BackgroundMediaFile)) return;
+        string file = _theme.BackgroundMediaFile;
+        float start = _theme.VideoTrimStartSeconds;
+        float dur = _theme.VideoTrimDurationSeconds;
+
+        Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+        try
+        {
+            await Task.Run(() => _renderer.LoadBackgroundMedia(file, start, dur));
+        }
+        finally
+        {
+            Mouse.OverrideCursor = null;
+        }
+    }
+
+    private void BtnExportThemeZt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_renderer.LoadedFrameCount == 0)
+        {
+            System.Windows.MessageBox.Show(
+                "Carregue primeiro um vídeo MP4, GIF ou foto no plano de fundo para exportá-lo como Theme.zt.",
+                "Sem Mídia Carregada",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exportar Animação como Theme.zt",
+            Filter = "Animação Thermalright (Theme.zt;*.zt)|Theme.zt;*.zt",
+            FileName = "Theme.zt"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            bool ok = _renderer.ExportCurrentFramesToThemeZt(dlg.FileName);
+            if (ok)
+            {
+                System.Windows.MessageBox.Show(
+                    $"Arquivo '{dlg.FileName}' exportado com sucesso ({_renderer.LoadedFrameCount} quadros)!",
+                    "Exportação Concluída",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+    }
+
+    private void ChkLoopMedia_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        _theme.IsLoop = ChkLoopMedia.IsChecked == true;
+        MarkDirty();
+    }
+
+    private void TxtBgColor_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        if (!string.IsNullOrWhiteSpace(TxtBgColor.Text))
+        {
+            _theme.BackgroundColorHex = TxtBgColor.Text.Trim();
+            UpdateColorSwatch(BdBgColorSwatch, _theme.BackgroundColorHex);
+            MarkDirty();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void TxtAccentColor_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        if (!string.IsNullOrWhiteSpace(TxtAccentColor.Text))
+        {
+            _theme.AccentColorHex = TxtAccentColor.Text.Trim();
+            UpdateColorSwatch(BdAccentColorSwatch, _theme.AccentColorHex);
+            MarkDirty();
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void CmbHudMask_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        RecordUndoSnapshot();
+        _theme.HudMask = (HudMaskPreset)Math.Clamp(CmbHudMask.SelectedIndex, 0, 6);
+        if (_theme.HudMask == HudMaskPreset.None)
+        {
+            _renderer.ClearMaskImage();
+        }
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnBrowseMask_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Escolher Máscara PNG Transparente",
+            Filter = "Imagem PNG Transparente (*.png)|*.png"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            RecordUndoSnapshot();
+            _theme.MaskPngFile = dlg.FileName;
+            _theme.HudMask = HudMaskPreset.CustomPngFile;
+            TxtMaskFilePath.Text = dlg.FileName;
+            _suppressUiEvents = true;
+            CmbHudMask.SelectedIndex = (int)HudMaskPreset.CustomPngFile;
+            _suppressUiEvents = false;
+            _renderer.LoadMaskImage(dlg.FileName);
+            RefreshPreviewImmediate();
+        }
+    }
+
+    private void BtnClearMask_Click(object sender, RoutedEventArgs e)
+    {
+        RecordUndoSnapshot();
+        _renderer.ClearMaskImage();
+        _theme.HudMask = HudMaskPreset.None;
+        TxtMaskFilePath.Text = "";
+        _suppressUiEvents = true;
+        CmbHudMask.SelectedIndex = 0;
+        _suppressUiEvents = false;
+        RefreshPreviewImmediate();
+    }
+
+    private void SliderMaskOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        _theme.MaskOpacity = (int)Math.Round(SliderMaskOpacity.Value);
+        if (TxtMaskOpacityVal != null) TxtMaskOpacityVal.Text = $"{_theme.MaskOpacity}%";
+        MarkDirty();
+        RefreshPreviewImmediate();
+    }
+
+    private void CmbBezelMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        RecordUndoSnapshot();
+        _theme.BezelMode = Math.Clamp(CmbBezelMode.SelectedIndex, 0, 2);
+        RefreshPreviewImmediate();
+    }
+
+    #endregion
+
+    #region Captura de Tela & Catálogo Online Acionável (Aba 4)
+
+    private void ChkScreenCaptureMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        RecordUndoSnapshot();
+        _theme.IsScreenCaptureMode = ChkScreenCaptureMode.IsChecked == true;
+        RefreshPreviewImmediate();
+    }
+
+    private void TxtCaptureRegion_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        if (int.TryParse(TxtCapX.Text, out int x)) _theme.ScreenCaptureX = x;
+        if (int.TryParse(TxtCapY.Text, out int y)) _theme.ScreenCaptureY = y;
+        if (int.TryParse(TxtCapW.Text, out int w)) _theme.ScreenCaptureWidth = Math.Max(64, w);
+        if (int.TryParse(TxtCapH.Text, out int h)) _theme.ScreenCaptureHeight = Math.Max(64, h);
+        MarkDirty();
+    }
+
+    private void BtnCaptureFullScreen_Click(object sender, RoutedEventArgs e)
+    {
+        RecordUndoSnapshot();
+        int sw = (int)SystemParameters.PrimaryScreenWidth;
+        int sh = (int)SystemParameters.PrimaryScreenHeight;
+        TxtCapX.Text = "0";
+        TxtCapY.Text = "0";
+        TxtCapW.Text = sw.ToString();
+        TxtCapH.Text = sh.ToString();
+        ChkScreenCaptureMode.IsChecked = true;
+    }
+
+    private void BtnCaptureCenterScreen_Click(object sender, RoutedEventArgs e)
+    {
+        RecordUndoSnapshot();
+        int sw = (int)SystemParameters.PrimaryScreenWidth;
+        int sh = (int)SystemParameters.PrimaryScreenHeight;
+        int cw = 640, ch = 480;
+        TxtCapX.Text = Math.Max(0, (sw - cw) / 2).ToString();
+        TxtCapY.Text = Math.Max(0, (sh - ch) / 2).ToString();
+        TxtCapW.Text = cw.ToString();
+        TxtCapH.Text = ch.ToString();
+        ChkScreenCaptureMode.IsChecked = true;
+    }
+
+    private void BtnCloudPresetId_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.Tag != null)
+        {
+            TxtCloudAssetId.Text = btn.Tag.ToString() ?? "0001a";
+        }
+    }
+
+    private async void BtnDownloadCloudMp4_Click(object sender, RoutedEventArgs e)
+    {
+        string assetId = TxtCloudAssetId.Text.Trim();
+        if (string.IsNullOrEmpty(assetId)) return;
+
+        if (CmbCloudResolution.SelectedItem is not TrccBinaryFormats.ThermalrightCloudResolution resolution) return;
+        string cacheDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenTRCC",
+            "CloudCache");
+        TxtCloudStatus.Foreground = BrushTextNeutral;
+        TxtCloudStatus.Text = $"Baixando vídeo '{assetId}.mp4' ({resolution.Label})...";
+        BtnDownloadCloudMp4.IsEnabled = false;
+
+        try
+        {
+            var res = await TrccBinaryFormats.DownloadCloudAssetDetailedAsync(assetId, resolution, isFullThemeTr: false, cacheDir);
+            TxtCloudStatus.Text = res.Message;
+            TxtCloudStatus.Foreground = res.Status == TrccBinaryFormats.CloudDownloadStatus.Success ? BrushStateReady : BrushTempWarn;
+
+            if (res.Status == TrccBinaryFormats.CloudDownloadStatus.Success && res.LocalFilePath != null)
+            {
+                RecordUndoSnapshot();
+                _theme.BackgroundMediaFile = res.LocalFilePath;
+                _theme.BackgroundStyle = BackgroundStylePreset.CustomMediaOrSolid;
+                TxtMediaFilePath.Text = res.LocalFilePath;
+                _suppressUiEvents = true;
+                CmbBackgroundStyle.SelectedIndex = 0;
+                _suppressUiEvents = false;
+                await ReloadVideoOrMediaAsync();
+                RefreshPreviewImmediate();
+            }
+        }
+        finally
+        {
+            BtnDownloadCloudMp4.IsEnabled = true;
+        }
+    }
+
+    private async void BtnDownloadCloudTr_Click(object sender, RoutedEventArgs e)
+    {
+        string assetId = TxtCloudAssetId.Text.Trim();
+        if (string.IsNullOrEmpty(assetId)) return;
+
+        if (CmbCloudResolution.SelectedItem is not TrccBinaryFormats.ThermalrightCloudResolution resolution) return;
+        string cacheDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenTRCC",
+            "CloudCache");
+        TxtCloudStatus.Foreground = BrushTextNeutral;
+        TxtCloudStatus.Text = $"Baixando tema '{assetId}.tr' ({resolution.Label})...";
+        BtnDownloadCloudTr.IsEnabled = false;
+
+        try
+        {
+            var res = await TrccBinaryFormats.DownloadCloudAssetDetailedAsync(assetId, resolution, isFullThemeTr: true, cacheDir);
+            TxtCloudStatus.Text = res.Message;
+            TxtCloudStatus.Foreground = res.Status == TrccBinaryFormats.CloudDownloadStatus.Success ? BrushStateReady : BrushTempWarn;
+
+            if (res.Status == TrccBinaryFormats.CloudDownloadStatus.Success && res.LocalFilePath != null)
+            {
+                string extractDir = Path.Combine(cacheDir, "Extracted_" + assetId + "_" + resolution.DirectoryCode);
+                var imported = TrccBinaryFormats.ImportTrPackage(res.LocalFilePath, extractDir);
+                if (imported != null)
+                {
+                    RecordUndoSnapshot();
+                    ApplyThemeInstance(imported);
+                }
+                else
+                {
+                    TxtCloudStatus.Text = "O pacote .tr foi baixado, mas possui estrutura não reconhecida.";
+                    TxtCloudStatus.Foreground = BrushTempWarn;
+                }
+            }
+        }
+        finally
+        {
+            BtnDownloadCloudTr.IsEnabled = true;
+        }
+    }
+
+    #endregion
+
+    #region Dispositivo, Calibração, Diagnóstico & Bandeja (Aba 5)
+
+    private void CmbDriverMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || _driver == null) return;
+
+        if (CmbDriverMode.SelectedIndex == 1 && !LcdDriver.IsRunningAsAdmin())
+        {
+            System.Windows.MessageBox.Show(
+                "O modo SCSI Pass-Through Direto exige abrir o OpenTRCC como Administrador para acessar volumes físicos (\\\\.\\X:).\n\nMantendo o modo Automático recomendado.",
+                "Permissão de Administrador Necessária",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+
+            _suppressUiEvents = true;
+            CmbDriverMode.SelectedIndex = 0;
+            _suppressUiEvents = false;
+            return;
+        }
+
+        var targetMode = CmbDriverMode.SelectedIndex switch
+        {
+            1 => LcdDriverMode.DirectScsiPassThrough,
+            2 => LcdDriverMode.HighResolutionHid,
+            3 => LcdDriverMode.UltrawideMonitor,
+            _ => LcdDriverMode.SharedMemoryUsbLcd
+        };
+
+        try
+        {
+            _driver.SetMode(targetMode);
+            ApplyDetectedDriverProfile();
+            UpdateHeaderBadges();
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Erro ao alternar modo de comunicação:\n{ex.Message}", "Dispositivo", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void BtnToggleCalibration_Click(object sender, RoutedEventArgs e)
+    {
+        _renderer.IsCalibrationMode = !_renderer.IsCalibrationMode;
+        if (BtnToggleCalibration != null)
+        {
+            BtnToggleCalibration.Content = _renderer.IsCalibrationMode
+                ? "Desativar Padrão de Calibração"
+                : "Ativar Padrão de Calibração";
+        }
+        if (BtnOverviewCalibration != null)
+        {
+            BtnOverviewCalibration.Content = _renderer.IsCalibrationMode
+                ? "Calibração: ON"
+                : "Calibração";
+        }
+        RefreshPreviewImmediate();
+    }
+
+    private void BtnToggleUsbPause_Click(object sender, RoutedEventArgs e)
+    {
+        _driver.IsTransmissionPaused = !_driver.IsTransmissionPaused;
+        UpdateHeaderBadges();
+    }
+
+    private void BtnExportDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        var snapshot = _driver.GetDiagnostics();
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exportar Diagnóstico Técnico (.json)",
+            Filter = "Relatório JSON (*.json)|*.json",
+            FileName = $"OpenTRCC_Diagnostico_{DateTime.Now:yyyyMMdd_HHmmss}.json"
+        };
+
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(dlg.FileName, json);
+                System.Windows.MessageBox.Show(
+                    $"Diagnóstico exportado com sucesso (sem imagens ou mídias pessoais):\n{dlg.FileName}",
+                    "Diagnóstico Exportado",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show($"Erro ao salvar diagnóstico:\n{ex.Message}", "Erro", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+    }
+
+    private void SliderFps_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        _theme.Fps = (int)Math.Round(SliderFps.Value);
+        if (TxtFpsTargetVal != null) TxtFpsTargetVal.Text = $"{_theme.Fps} FPS";
+        MarkDirty();
+        UpdateHeaderBadges();
+    }
+
+    private void ChkBigEndianRgb565_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _theme == null) return;
+        _theme.IsBigEndianRgb565 = ChkBigEndianRgb565.IsChecked == true;
+        MarkDirty();
+    }
+
+    private void BtnRestartDriver_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            CloseUltrawideWindowOnUiThread();
+            _driver.Stop();
+            _driver.Start();
+            _driver.RefreshHandshakeStatus();
+            ApplyDetectedDriverProfile();
+            UpdateHeaderBadges();
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Falha ao reconectar o display:\n{ex.Message}", "Dispositivo", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void BtnResetTheme_Click(object sender, RoutedEventArgs e)
+    {
+        if (_hasUnsavedChanges)
+        {
+            var confirm = System.Windows.MessageBox.Show(
+                "Existem edições não salvas no tema atual. Deseja restaurar o tema padrão mesmo assim? (Você ainda poderá clicar em Desfazer.)",
+                "Restaurar Tema Padrão",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
+        RecordUndoSnapshot();
+        ApplyThemeInstance(ThemeConfig.CreateUniversalDashboard());
+    }
+
+    private void ChkStartWithWindows_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        const string runKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+        const string appName = "OpenTRCC";
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(runKey, true);
+            if (ChkStartWithWindows.IsChecked == true)
+            {
+                key?.SetValue(appName, $"\"{Environment.ProcessPath}\" --minimized");
+            }
+            else
+            {
+                key?.DeleteValue(appName, false);
+            }
+        }
+        catch { }
+    }
+
+    private void BtnMinimizeToTray_Click(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        _notifyIcon?.ShowBalloonTip(1500, "OpenTRCC", "Rodando na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_isClosingExplicit)
+        {
+            e.Cancel = true;
+            Hide();
+            _notifyIcon?.ShowBalloonTip(1500, "OpenTRCC", "O aplicativo continua ativo na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
+        }
+        else
+        {
+            base.OnClosing(e);
+        }
+    }
+
+    private void ExitApplication()
+    {
+        _isClosingExplicit = true;
+        _renderCts.Cancel();
+        CloseUltrawideWindowOnUiThread();
+        _notifyIcon?.Dispose();
+        _driver.Dispose();
+        _telemetry.Dispose();
+        _renderer.Dispose();
+
+        if (_hIconBig != IntPtr.Zero)
+        {
+            DestroyIcon(_hIconBig);
+            _hIconBig = IntPtr.Zero;
+        }
+        if (_hIconSmall != IntPtr.Zero)
+        {
+            DestroyIcon(_hIconSmall);
+            _hIconSmall = IntPtr.Zero;
+        }
+
+        System.Windows.Application.Current.Shutdown();
+    }
+
+    #endregion
+}

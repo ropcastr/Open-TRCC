@@ -1,0 +1,29 @@
+# .NET build output
+**/bin/
+**/obj/
+publish/
+.vs/
+TestResults/
+
+# Reverse-engineered original Thermalright package (keep local only)
+/_backup_original/
+
+# Local diagnostics and developer state
+**/*.log
+**/*.user
+**/*.suo
+/.superpowers/
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.pfx
+*.snk
+*.pem
+*.key
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
