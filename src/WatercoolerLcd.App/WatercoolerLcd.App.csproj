@@ -10,15 +10,6 @@
     <PackageReference Include="SkiaSharp" Version="4.153.1" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Include="..\..\_backup_original\ffmpeg.exe" Condition="Exists('..\..\_backup_original\ffmpeg.exe')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Include="..\..\_backup_original\USBLCD.exe" Condition="Exists('..\..\_backup_original\USBLCD.exe')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
-
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
@@ -30,12 +21,12 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <AssemblyName>OpenTRCC</AssemblyName>
-    <Product>OpenTRCC</Product>
-    <Title>OpenTRCC • Thermalright LCD Studio</Title>
-    <Description>Open source Thermalright Liquid Cooler LCD Control Suite</Description>
+    <AssemblyName>Open-TRCC</AssemblyName>
+    <Product>Open-TRCC</Product>
+    <Title>Open-TRCC • Thermalright LCD Studio</Title>
+    <Description>Open source Thermalright liquid cooler LCD control suite</Description>
     <Version>1.0.0</Version>
-    <Authors>OpenTRCC Community</Authors>
+    <Authors>Open-TRCC contributors</Authors>
   </PropertyGroup>
 
   <ItemGroup>

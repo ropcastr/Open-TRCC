@@ -9,13 +9,55 @@ public partial class App : System.Windows.Application
 {
     private static readonly string LogFile = ResolveWritableLogPath();
 
+    private static string GetUserDataDirectory() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Open-TRCC");
+
+    private static void MigrateLegacyUserData(string targetDirectory)
+    {
+        string legacyDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "OpenTRCC");
+
+        if (!Directory.Exists(legacyDirectory)) return;
+
+        try
+        {
+            if (!Directory.Exists(targetDirectory))
+            {
+                Directory.Move(legacyDirectory, targetDirectory);
+                return;
+            }
+
+            foreach (string sourcePath in Directory.EnumerateFiles(legacyDirectory, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    string relativePath = Path.GetRelativePath(legacyDirectory, sourcePath);
+                    string destinationPath = Path.Combine(targetDirectory, relativePath);
+                    if (File.Exists(destinationPath)) continue;
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+                    File.Copy(sourcePath, destinationPath);
+                }
+                catch
+                {
+                    // Um arquivo legado ocupado não deve impedir a inicialização do aplicativo.
+                }
+            }
+        }
+        catch
+        {
+            // A migração é best-effort; o caminho novo continua sendo a origem dos dados daqui em diante.
+        }
+    }
+
     private static string ResolveWritableLogPath()
     {
         try
         {
-            string localAppData = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "OpenTRCC");
+            string localAppData = GetUserDataDirectory();
+            MigrateLegacyUserData(localAppData);
             Directory.CreateDirectory(localAppData);
             return Path.Combine(localAppData, "app_debug.log");
         }
@@ -65,7 +107,9 @@ public partial class App : System.Windows.Application
         try
         {
             SafeLog("Creating MainWindow...");
-            var win = new MainWindow();
+            bool offlinePreview = e.Args.Any(arg =>
+                string.Equals(arg, "--offline-preview", StringComparison.OrdinalIgnoreCase));
+            var win = new MainWindow(offlinePreview);
             MainWindow = win;
 
             bool startMinimized = e.Args.Any(arg =>
@@ -73,7 +117,9 @@ public partial class App : System.Windows.Application
 
             if (!startMinimized)
             {
-                SafeLog("Showing MainWindow...");
+                SafeLog(offlinePreview
+                    ? "Showing MainWindow in offline preview mode; USB driver will not start."
+                    : "Showing MainWindow...");
                 win.Show();
                 win.Activate();
                 SafeLog("MainWindow.Show() completed.");
@@ -87,8 +133,8 @@ public partial class App : System.Windows.Application
         {
             SafeLog($"Fatal exception in MainWindow creation: {ex}");
             System.Windows.MessageBox.Show(
-                $"Não foi possível iniciar o OpenTRCC:\n\n{ex.Message}\n\nDetalhes gravados em:\n{LogFile}",
-                "OpenTRCC — Erro na Inicialização",
+                $"Não foi possível iniciar o Open-TRCC:\n\n{ex.Message}\n\nDetalhes gravados em:\n{LogFile}",
+                "Open-TRCC — Erro na Inicialização",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(1);

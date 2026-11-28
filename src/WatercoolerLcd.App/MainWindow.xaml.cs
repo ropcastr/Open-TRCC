@@ -25,12 +25,18 @@ public partial class MainWindow : Window
     private const int MaxUndoHistory = 35;
     private readonly string _userPreferencesPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "OpenTRCC",
+        "Open-TRCC",
         "user-preferences.json");
+    private readonly string _lastSessionThemePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Open-TRCC",
+        "last-session-theme.json");
+    private System.Windows.Threading.DispatcherTimer? _lastSessionSaveTimer;
 
     private readonly LcdDriver _driver;
     private readonly TelemetryMonitor _telemetry;
     private readonly LcdRenderer _renderer;
+    private readonly bool _offlinePreviewOnly;
     private ThemeConfig _theme;
     private readonly List<ThemeConfig> _builtInPresets;
     private System.Windows.Forms.NotifyIcon? _notifyIcon;
@@ -45,63 +51,51 @@ public partial class MainWindow : Window
     private bool _isClosingExplicit;
     private bool _suppressUiEvents;
     private bool _hasUnsavedChanges;
-    private IntPtr _hIconBig = IntPtr.Zero;
-    private IntPtr _hIconSmall = IntPtr.Zero;
 
     // Undo / Redo snapshot stacks (serialized ThemeConfig JSON)
     private readonly List<string> _undoStack = new();
     private readonly List<string> _redoStack = new();
     private DateTime _lastSliderUndoTimestamp = DateTime.MinValue;
 
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaUseImmersiveDarkModeLegacy = 19;
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyIcon(IntPtr hIcon);
-
-    private const uint WM_SETICON = 0x0080;
-    private const IntPtr ICON_SMALL = (IntPtr)0;
-    private const IntPtr ICON_BIG = (IntPtr)1;
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        ApplyWin32TaskbarIcon();
+        ApplyDarkTitleBar();
     }
 
-    private void ApplyWin32TaskbarIcon()
+    private void ApplyDarkTitleBar()
     {
         try
         {
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
 
-            string logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_logo.png");
-            string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            int enabled = 1;
+            int result = DwmSetWindowAttribute(
+                hwnd,
+                DwmwaUseImmersiveDarkMode,
+                ref enabled,
+                sizeof(int));
 
-            if (File.Exists(icoPath))
+            if (result != 0)
             {
-                var big = new System.Drawing.Icon(icoPath, 32, 32);
-                _hIconBig = big.Handle;
-                SendMessage(hwnd, WM_SETICON, ICON_BIG, _hIconBig);
-
-                var small = new System.Drawing.Icon(icoPath, 16, 16);
-                _hIconSmall = small.Handle;
-                SendMessage(hwnd, WM_SETICON, ICON_SMALL, _hIconSmall);
-            }
-            else if (File.Exists(logoPath))
-            {
-                using var bmpSource = new System.Drawing.Bitmap(logoPath);
-                using var bmpBig = new System.Drawing.Bitmap(bmpSource, new System.Drawing.Size(32, 32));
-                _hIconBig = bmpBig.GetHicon();
-                SendMessage(hwnd, WM_SETICON, ICON_BIG, _hIconBig);
-
-                using var bmpSmall = new System.Drawing.Bitmap(bmpSource, new System.Drawing.Size(16, 16));
-                _hIconSmall = bmpSmall.GetHicon();
-                SendMessage(hwnd, WM_SETICON, ICON_SMALL, _hIconSmall);
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DwmwaUseImmersiveDarkModeLegacy,
+                    ref enabled,
+                    sizeof(int));
             }
         }
-        catch { }
+        catch
+        {
+            // O modo escuro da moldura é um refinamento; versões antigas do Windows podem ignorá-lo.
+        }
     }
 
     // Semantic brushes (WCAG >= 4.5:1 compliant)
@@ -194,16 +188,32 @@ public partial class MainWindow : Window
         (MetricType.Time, "Relógio — Hora (HH:mm)", "", ""),
         (MetricType.TimeWithSeconds, "Relógio — Hora (HH:mm:ss)", "", ""),
         (MetricType.Date, "Calendário — Data (dd/MM/yyyy)", "", ""),
-        (MetricType.CustomText, "Texto Livre Customizado", "OpenTRCC", "")
+        (MetricType.CustomText, "Texto Livre Customizado", "Open-TRCC", "")
     };
 
-    public MainWindow()
+    public MainWindow(bool offlinePreviewOnly = false)
     {
+        _offlinePreviewOnly = offlinePreviewOnly;
         _suppressUiEvents = true;
         InitializeComponent();
 
+        if (_offlinePreviewOnly)
+        {
+            Title += " • Prévia offline";
+        }
+
+        _lastSessionSaveTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(450)
+        };
+        _lastSessionSaveTimer.Tick += (_, _) =>
+        {
+            _lastSessionSaveTimer.Stop();
+            SaveLastSessionTheme();
+        };
+
         _builtInPresets = ThemeConfig.GetBuiltInPresets();
-        _theme = ThemeConfig.CreateUniversalDashboard();
+        _theme = LoadLastSessionTheme() ?? ThemeConfig.CreateUniversalDashboard();
         _renderer = new LcdRenderer(_theme);
         _telemetry = new TelemetryMonitor(updateIntervalMs: 750);
         _driver = new LcdDriver
@@ -225,12 +235,22 @@ public partial class MainWindow : Window
         LoadApplicationVisuals();
         LoadStartupRegistryState();
         SyncUiFromTheme();
+        ApplyPreviewZoomMode();
         _suppressUiEvents = false;
         ClearDirtyState();
 
         Loaded += (_, _) =>
         {
-            ApplyWin32TaskbarIcon();
+            if (_offlinePreviewOnly)
+            {
+                UpdateHeaderBadges();
+                TxtHeaderDriverBadge.Text = "Prévia local • USB desativado";
+                HeaderStatusDot.Fill = BrushStateIdle;
+                BtnOverviewPauseResume.IsEnabled = false;
+                BtnOverviewCalibration.IsEnabled = false;
+                return;
+            }
+
             Task.Run(() =>
             {
                 try
@@ -420,6 +440,80 @@ public partial class MainWindow : Window
         {
             BdUnsavedIndicator.Visibility = Visibility.Visible;
         }
+
+        QueueLastSessionThemeSave();
+    }
+
+    private ThemeConfig? LoadLastSessionTheme()
+    {
+        try
+        {
+            if (!File.Exists(_lastSessionThemePath)) return null;
+
+            var theme = JsonSerializer.Deserialize<ThemeConfig>(File.ReadAllText(_lastSessionThemePath));
+            if (theme == null || theme.CanvasWidth < 64 || theme.CanvasHeight < 64)
+            {
+                return null;
+            }
+
+            theme.Widgets ??= new List<TelemetryWidgetConfig>();
+            return theme;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void QueueLastSessionThemeSave()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(new Action(QueueLastSessionThemeSave));
+            return;
+        }
+
+        if (_lastSessionSaveTimer == null)
+        {
+            SaveLastSessionTheme();
+            return;
+        }
+
+        _lastSessionSaveTimer.Stop();
+        _lastSessionSaveTimer.Start();
+    }
+
+    private void SaveLastSessionTheme()
+    {
+        try
+        {
+            if (_theme == null || _renderer == null) return;
+
+            ThemeConfig snapshot;
+            lock (_renderer.RenderLock)
+            {
+                snapshot = _theme.Clone();
+            }
+
+            string? directory = Path.GetDirectoryName(_lastSessionThemePath);
+            if (string.IsNullOrEmpty(directory)) return;
+            Directory.CreateDirectory(directory);
+
+            string tempPath = _lastSessionThemePath + ".tmp";
+            string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, _lastSessionThemePath, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Não foi possível salvar o tema da última sessão: {ex.Message}");
+        }
+    }
+
+    private void FlushLastSessionThemeSave()
+    {
+        _lastSessionSaveTimer?.Stop();
+        SaveLastSessionTheme();
     }
 
     private void ClearDirtyState()
@@ -516,8 +610,15 @@ public partial class MainWindow : Window
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", false);
-            bool hasEntry = key?.GetValue("OpenTRCC") != null;
+            using var key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true);
+            bool hasEntry = key?.GetValue("Open-TRCC") != null;
+            if (!hasEntry && key?.GetValue("OpenTRCC") != null &&
+                Environment.ProcessPath is { Length: > 0 } processPath)
+            {
+                key.SetValue("Open-TRCC", $"\"{processPath}\" --minimized");
+                key.DeleteValue("OpenTRCC", false);
+                hasEntry = true;
+            }
             _suppressUiEvents = true;
             ChkStartWithWindows.IsChecked = hasEntry;
             _suppressUiEvents = false;
@@ -770,6 +871,11 @@ public partial class MainWindow : Window
         ApplyPreviewZoomMode();
     }
 
+    private void PreviewViewportScroll_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ApplyPreviewZoomMode();
+    }
+
     private void ApplyPreviewZoomMode()
     {
         if (PreviewViewbox == null || _renderer == null) return;
@@ -779,6 +885,7 @@ public partial class MainWindow : Window
             PreviewViewbox.Stretch = System.Windows.Media.Stretch.None;
             PreviewViewbox.Width = double.NaN;
             PreviewViewbox.Height = double.NaN;
+            PreviewViewbox.MaxWidth = double.PositiveInfinity;
             PreviewViewbox.MaxHeight = double.PositiveInfinity;
         }
         else if (RbZoom150?.IsChecked == true)
@@ -786,6 +893,7 @@ public partial class MainWindow : Window
             PreviewViewbox.Stretch = System.Windows.Media.Stretch.Uniform;
             PreviewViewbox.Width = _renderer.OutputWidth * 1.5 + 48;
             PreviewViewbox.Height = _renderer.OutputHeight * 1.5 + 48;
+            PreviewViewbox.MaxWidth = double.PositiveInfinity;
             PreviewViewbox.MaxHeight = double.PositiveInfinity;
         }
         else
@@ -793,7 +901,8 @@ public partial class MainWindow : Window
             PreviewViewbox.Stretch = System.Windows.Media.Stretch.Uniform;
             PreviewViewbox.Width = double.NaN;
             PreviewViewbox.Height = double.NaN;
-            PreviewViewbox.MaxHeight = 430;
+            PreviewViewbox.MaxWidth = Math.Max(100, PreviewViewportScroll.ActualWidth - 20);
+            PreviewViewbox.MaxHeight = Math.Max(100, PreviewViewportScroll.ActualHeight - 20);
         }
     }
 
@@ -925,7 +1034,7 @@ public partial class MainWindow : Window
                 if (loaded != null)
                 {
                     RecordUndoSnapshot(markDirty: false);
-                    ApplyThemeInstance(loaded);
+                    ApplyThemeInstance(loaded, preserveCurrentRotations: false);
                     ClearDirtyState();
                 }
             }
@@ -936,7 +1045,7 @@ public partial class MainWindow : Window
                 if (imported != null)
                 {
                     RecordUndoSnapshot();
-                    ApplyThemeInstance(imported);
+                    ApplyThemeInstance(imported, preserveCurrentRotations: false);
                 }
             }
             else if (ext == ".dc")
@@ -945,7 +1054,7 @@ public partial class MainWindow : Window
                 if (loaded != null)
                 {
                     RecordUndoSnapshot();
-                    ApplyThemeInstance(loaded);
+                    ApplyThemeInstance(loaded, preserveCurrentRotations: false);
                 }
             }
             else if (SupportedDropExtensions.Contains(ext))
@@ -1264,15 +1373,15 @@ public partial class MainWindow : Window
         {
             Icon = trayIcon,
             Visible = true,
-            Text = "OpenTRCC • Thermalright LCD Studio"
+            Text = "Open-TRCC • Thermalright LCD Studio"
         };
 
         var contextMenu = new System.Windows.Forms.ContextMenuStrip();
-        contextMenu.Items.Add("Abrir OpenTRCC", null, (_, _) => ShowAndRestore());
+        contextMenu.Items.Add("Abrir Open-TRCC", null, (_, _) => ShowAndRestore());
         contextMenu.Items.Add("Girar Tela 90°", null, (_, _) => CycleRotation());
         contextMenu.Items.Add("Próximo Tema Pronto", null, (_, _) => AdvanceCarouselTheme());
         contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        contextMenu.Items.Add("Sair do OpenTRCC", null, (_, _) => ExitApplication());
+        contextMenu.Items.Add("Sair do Open-TRCC", null, (_, _) => ExitApplication());
 
         _notifyIcon.ContextMenuStrip = contextMenu;
         _notifyIcon.DoubleClick += (_, _) => ShowAndRestore();
@@ -1283,35 +1392,7 @@ public partial class MainWindow : Window
         try
         {
             string baseDir = AppContext.BaseDirectory;
-            string icoPath = Path.Combine(baseDir, "Assets", "app_icon.ico");
             string logoPath = Path.Combine(baseDir, "Assets", "app_logo.png");
-
-            if (File.Exists(icoPath))
-            {
-                using var fs = File.OpenRead(icoPath);
-                var decoder = BitmapDecoder.Create(fs, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                if (decoder.Frames.Count > 0)
-                {
-                    var bestFrame = decoder.Frames[0];
-                    foreach (var frame in decoder.Frames)
-                    {
-                        if (frame.PixelWidth >= bestFrame.PixelWidth)
-                        {
-                            bestFrame = frame;
-                        }
-                    }
-                    Icon = bestFrame;
-                }
-            }
-            else if (File.Exists(logoPath))
-            {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri(logoPath, UriKind.Absolute);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.EndInit();
-                Icon = bmp;
-            }
 
             if (File.Exists(logoPath) && ImgHeaderLogo.Source == null)
             {
@@ -1339,6 +1420,7 @@ public partial class MainWindow : Window
     {
         float nextAngle = (_theme.GetEffectiveImageRotationDegrees() + 90f) % 360f;
         _theme.SetEffectiveImageRotationDegrees(nextAngle);
+        MarkDirty();
         if (Dispatcher.CheckAccess())
         {
             SyncUiFromTheme();
@@ -1352,10 +1434,10 @@ public partial class MainWindow : Window
     private void AdvanceCarouselTheme()
     {
         _carouselIndex = (_carouselIndex + 1) % _builtInPresets.Count;
-        ApplyThemeInstance(_builtInPresets[_carouselIndex]);
+        ApplyThemeInstance(_builtInPresets[_carouselIndex], preserveCurrentRotations: true);
     }
 
-    private void ApplyThemeInstance(ThemeConfig newTheme)
+    private void ApplyThemeInstance(ThemeConfig newTheme, bool preserveCurrentRotations = false)
     {
         float prevDisplayAngle = _theme.DisplayChassisRotationDegrees;
         float prevImageAngle = _theme.GetEffectiveImageRotationDegrees();
@@ -1365,9 +1447,15 @@ public partial class MainWindow : Window
         lock (_renderer.RenderLock)
         {
             _theme = newTheme.Clone();
-            _theme.DisplayChassisRotationDegrees = prevDisplayAngle;
-            _theme.SetEffectiveImageRotationDegrees(prevImageAngle);
-            _theme.Brightness = prevBrightness;
+            if (preserveCurrentRotations)
+            {
+                _theme.DisplayChassisRotationDegrees = prevDisplayAngle;
+                _theme.SetEffectiveImageRotationDegrees(prevImageAngle);
+            }
+            if (preserveCurrentRotations)
+            {
+                _theme.Brightness = prevBrightness;
+            }
             _theme.IsBigEndianRgb565 = prevBigEndian || (_driver?.DetectedProfile?.IsBigEndianRgb565 ?? false);
             _renderer.SetTheme(_theme);
             _selectedWidget = _theme.Widgets.Count > 0 ? _theme.Widgets[0] : null;
@@ -1382,6 +1470,8 @@ public partial class MainWindow : Window
         {
             _ = Dispatcher.BeginInvoke(new Action(SyncUiFromTheme));
         }
+
+        QueueLastSessionThemeSave();
     }
 
     private void UpdatePreviewImage(byte[] previewPixels)
@@ -1447,7 +1537,7 @@ public partial class MainWindow : Window
         var token = _renderCts.Token;
         string logDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenTRCC");
+            "Open-TRCC");
         string logPath = Path.Combine(logDir, "render_loop.log");
         try
         {
@@ -2082,7 +2172,7 @@ public partial class MainWindow : Window
             if (presetIdx >= 0 && presetIdx < freshPresets.Count)
             {
                 RecordUndoSnapshot();
-                ApplyThemeInstance(freshPresets[presetIdx]);
+                ApplyThemeInstance(freshPresets[presetIdx], preserveCurrentRotations: true);
             }
         }
     }
@@ -2144,7 +2234,7 @@ public partial class MainWindow : Window
                 if (loaded != null)
                 {
                     RecordUndoSnapshot(markDirty: false);
-                    ApplyThemeInstance(loaded);
+                    ApplyThemeInstance(loaded, preserveCurrentRotations: false);
                     ClearDirtyState();
                 }
             }
@@ -2170,7 +2260,7 @@ public partial class MainWindow : Window
             if (imported != null)
             {
                 RecordUndoSnapshot();
-                ApplyThemeInstance(imported);
+                ApplyThemeInstance(imported, preserveCurrentRotations: false);
                 System.Windows.MessageBox.Show(
                     $"Pacote '{imported.Name}' importado e adaptado à sua tela!\nArquivos extraídos em: {importDir}",
                     "Importação Concluída",
@@ -2226,7 +2316,7 @@ public partial class MainWindow : Window
             if (loaded != null)
             {
                 RecordUndoSnapshot();
-                ApplyThemeInstance(loaded);
+                ApplyThemeInstance(loaded, preserveCurrentRotations: false);
             }
             else
             {
@@ -2286,7 +2376,7 @@ public partial class MainWindow : Window
             {
                 RecordUndoSnapshot();
                 loaded.Name = entry.Name;
-                ApplyThemeInstance(loaded);
+                ApplyThemeInstance(loaded, preserveCurrentRotations: false);
             }
         }
     }
@@ -3169,7 +3259,7 @@ public partial class MainWindow : Window
         if (CmbCloudResolution.SelectedItem is not TrccBinaryFormats.ThermalrightCloudResolution resolution) return;
         string cacheDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenTRCC",
+            "Open-TRCC",
             "CloudCache");
         TxtCloudStatus.Foreground = BrushTextNeutral;
         TxtCloudStatus.Text = $"Baixando vídeo '{assetId}.mp4' ({resolution.Label})...";
@@ -3208,7 +3298,7 @@ public partial class MainWindow : Window
         if (CmbCloudResolution.SelectedItem is not TrccBinaryFormats.ThermalrightCloudResolution resolution) return;
         string cacheDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "OpenTRCC",
+            "Open-TRCC",
             "CloudCache");
         TxtCloudStatus.Foreground = BrushTextNeutral;
         TxtCloudStatus.Text = $"Baixando tema '{assetId}.tr' ({resolution.Label})...";
@@ -3227,7 +3317,7 @@ public partial class MainWindow : Window
                 if (imported != null)
                 {
                     RecordUndoSnapshot();
-                    ApplyThemeInstance(imported);
+                    ApplyThemeInstance(imported, preserveCurrentRotations: false);
                 }
                 else
                 {
@@ -3253,7 +3343,7 @@ public partial class MainWindow : Window
         if (CmbDriverMode.SelectedIndex == 1 && !LcdDriver.IsRunningAsAdmin())
         {
             System.Windows.MessageBox.Show(
-                "O modo SCSI Pass-Through Direto exige abrir o OpenTRCC como Administrador para acessar volumes físicos (\\\\.\\X:).\n\nMantendo o modo Automático recomendado.",
+                "O modo SCSI Pass-Through Direto exige abrir o Open-TRCC como Administrador para acessar volumes físicos (\\\\.\\X:).\n\nMantendo o modo Automático recomendado.",
                 "Permissão de Administrador Necessária",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -3315,7 +3405,7 @@ public partial class MainWindow : Window
         {
             Title = "Exportar Diagnóstico Técnico (.json)",
             Filter = "Relatório JSON (*.json)|*.json",
-            FileName = $"OpenTRCC_Diagnostico_{DateTime.Now:yyyyMMdd_HHmmss}.json"
+            FileName = $"Open-TRCC_Diagnostico_{DateTime.Now:yyyyMMdd_HHmmss}.json"
         };
 
         if (dlg.ShowDialog() == true)
@@ -3383,14 +3473,14 @@ public partial class MainWindow : Window
         }
 
         RecordUndoSnapshot();
-        ApplyThemeInstance(ThemeConfig.CreateUniversalDashboard());
+        ApplyThemeInstance(ThemeConfig.CreateUniversalDashboard(), preserveCurrentRotations: false);
     }
 
     private void ChkStartWithWindows_Changed(object sender, RoutedEventArgs e)
     {
         if (_suppressUiEvents) return;
         const string runKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-        const string appName = "OpenTRCC";
+        const string appName = "Open-TRCC";
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(runKey, true);
@@ -3409,16 +3499,17 @@ public partial class MainWindow : Window
     private void BtnMinimizeToTray_Click(object sender, RoutedEventArgs e)
     {
         Hide();
-        _notifyIcon?.ShowBalloonTip(1500, "OpenTRCC", "Rodando na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
+        _notifyIcon?.ShowBalloonTip(1500, "Open-TRCC", "Rodando na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        FlushLastSessionThemeSave();
         if (!_isClosingExplicit)
         {
             e.Cancel = true;
             Hide();
-            _notifyIcon?.ShowBalloonTip(1500, "OpenTRCC", "O aplicativo continua ativo na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
+            _notifyIcon?.ShowBalloonTip(1500, "Open-TRCC", "O aplicativo continua ativo na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
         }
         else
         {
@@ -3428,6 +3519,7 @@ public partial class MainWindow : Window
 
     private void ExitApplication()
     {
+        FlushLastSessionThemeSave();
         _isClosingExplicit = true;
         _renderCts.Cancel();
         CloseUltrawideWindowOnUiThread();
@@ -3435,17 +3527,6 @@ public partial class MainWindow : Window
         _driver.Dispose();
         _telemetry.Dispose();
         _renderer.Dispose();
-
-        if (_hIconBig != IntPtr.Zero)
-        {
-            DestroyIcon(_hIconBig);
-            _hIconBig = IntPtr.Zero;
-        }
-        if (_hIconSmall != IntPtr.Zero)
-        {
-            DestroyIcon(_hIconSmall);
-            _hIconSmall = IntPtr.Zero;
-        }
 
         System.Windows.Application.Current.Shutdown();
     }

@@ -258,7 +258,7 @@ Para telas USB HID (`VID 0x0416, PID 0x5302`, `myDeviceMode == 3`, `myDevicePing
    - Posiciona janelas fullscreen sem bordas diretamente nas coordenadas `(screenX, screenY, width, height)` desse monitor secundário conectado via cabo de vídeo (HDMI/DP/USB-C DisplayPort Alt-Mode).
 3. **Memória Compartilhada IPC `TRCCLCDAPP` (`InitMemorySize` `0x06000476` & `SendConfigurationToMemory` `0x0600047d`)**:
    - Cria `MemoryMappedFile` nomeada `"TRCCLCDAPP" + pm + count` (`"TRCCLCDAPP2570"`) com **`3.145.728` bytes** (`3 × 1.048.576` B = 3 slots de 1 MiB) e tenta iniciar o player auxiliar `LCD\TRCCLCDAPP.exe` (ausente em `_backup_original/`), gravando metadados de tela/rotação/caminho de mídia no Slot `0` (offset `0`) e PNG de overlay no Slot `1` (offset `1.048.576`).
-   - No **OpenTRCC**, `UltrawideMonitorTransport` + `UltrawideDisplayWindow` reproduzem esse comportamento nativamente em WPF sem depender de `TRCCLCDAPP.exe` e sem jamais transmitir bytes USB para `0418:5304`.
+   - No **Open-TRCC**, `UltrawideMonitorTransport` + `UltrawideDisplayWindow` reproduzem esse comportamento nativamente em WPF sem depender de `TRCCLCDAPP.exe` e sem jamais transmitir bytes USB para `0418:5304`.
 
 ---
 
@@ -441,7 +441,7 @@ Quando `myMode == 16`:
 
 ## 10. Estado Atual e Matriz de Validação (Código vs. Hardware)
 
-Esta seção registra o estado consolidado do repositório **OpenTRCC** após a refatoração modular de transportes e auditoria estática completa dos binários originais. **Validação estática e testes unitários não substituem validação física em bancada**: apenas o **Frozen Warframe (`240×320` SPI/SCSI)** encontra-se disponível fisicamente neste ambiente. Um modelo da mesma linha ou com LCD/controlador e protocolo comprovadamente equivalentes pode ser usado como unidade representativa; um painel do mesmo tipo, mas com protocolo diferente, valida apenas imagem/renderização e características visuais, não o transporte USB. Toda equivalência precisa ser registrada junto ao resultado.
+Esta seção registra o estado consolidado do repositório **Open-TRCC** após a refatoração modular de transportes e auditoria estática completa dos binários originais. **Validação estática e testes unitários não substituem validação física em bancada**: apenas o **Frozen Warframe (`240×320` SPI/SCSI)** encontra-se disponível fisicamente neste ambiente. Um modelo da mesma linha ou com LCD/controlador e protocolo comprovadamente equivalentes pode ser usado como unidade representativa; um painel do mesmo tipo, mas com protocolo diferente, valida apenas imagem/renderização e características visuais, não o transporte USB. Toda equivalência precisa ser registrada junto ao resultado.
 
 | Subsistema | Implementado e Verificado Estaticamente / Testes Unitários | Pendente (Validação Física em Hardware ou Servidor) |
 | :--- | :--- | :--- |

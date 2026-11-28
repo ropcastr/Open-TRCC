@@ -1,54 +1,63 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal
 
 echo ========================================================
-echo       OpenTRCC - Compilacao e Criacao do Instalador
+echo       Open-TRCC - Build do instalador Windows x64
 echo ========================================================
 echo.
 
 cd /d "%~dp0"
-
-echo [0/4] Encerrando instancias anteriores em segundo plano (bandeja)...
-taskkill /F /IM OpenTRCC.exe >nul 2>&1
-taskkill /F /IM USBLCD.exe >nul 2>&1
-taskkill /F /IM ffmpeg.exe >nul 2>&1
-ping 127.0.0.1 -n 2 >nul
-
-echo [1/4] Limpando diretorio de publicacao anterior...
-if exist "publish" rmdir /s /q "publish"
-if exist "installer_output" rmdir /s /q "installer_output"
-
-echo [2/4] Publicando OpenTRCC (net9.0-windows - x64)...
-dotnet publish src\WatercoolerLcd.App\WatercoolerLcd.App.csproj -c Release -r win-x64 --self-contained false -o publish
-
-if %ERRORLEVEL% NEQ 0 (
-    echo [ERRO] Falha ao publicar OpenTRCC via dotnet publish.
-    pause
-    exit /b %ERRORLEVEL%
+if errorlevel 1 (
+    echo [ERRO] Nao foi possivel acessar a pasta do projeto.
+    exit /b 1
 )
 
-echo [3/3] Compilando instalador Inno Setup...
-set ISCC="C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-if not exist %ISCC% (
-    set ISCC="C:\Program Files\Inno Setup 6\ISCC.exe"
+set "PAYLOAD=publish\installer-payload"
+set "ISCC="
+
+if exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if not defined ISCC if exist "%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+
+if not defined ISCC (
+    for /f "delims=" %%I in ('where ISCC.exe 2^>nul') do if not defined ISCC set "ISCC=%%I"
 )
 
-if exist %ISCC% (
-    %ISCC% installer.iss
-    if !ERRORLEVEL! EQU 0 (
-        echo.
-        echo ========================================================
-        echo  SUCESSO: Instalador gerado em installer_output\
-        echo ========================================================
-    ) else (
-        echo [ERRO] Falha na execucao do Inno Setup.
-    )
-) else (
-    echo [AVISO] Inno Setup 6 (ISCC.exe) nao foi encontrado no caminho padrao.
-    echo Arquivos compilados com sucesso na pasta 'publish\'.
-    echo Voce pode abrir o arquivo 'installer.iss' no Inno Setup Compiler para compilar o .exe final.
+if not defined ISCC (
+    echo [ERRO] Inno Setup Compiler ISCC.exe nao foi encontrado.
+    echo Instale o Inno Setup 7 ou 6 pelo site oficial:
+    echo https://jrsoftware.org/inno-setup/downloads
+    echo Depois, execute este arquivo novamente.
+    exit /b 2
+)
+
+if exist "%PAYLOAD%" rmdir /s /q "%PAYLOAD%"
+if exist "%PAYLOAD%" (
+    echo [ERRO] Nao foi possivel limpar o payload "%PAYLOAD%".
+    exit /b 1
+)
+
+echo [1/2] Publicando Open-TRCC com runtime .NET incluido...
+dotnet publish "src\WatercoolerLcd.App\WatercoolerLcd.App.csproj" -c Release -r win-x64 --self-contained true -o "%PAYLOAD%"
+if errorlevel 1 (
+    echo.
+    echo [ERRO] A publicacao do aplicativo falhou.
+    exit /b 1
 )
 
 echo.
-pause
+echo [2/2] Compilando o instalador com "%ISCC%"...
+"%ISCC%" "installer.iss"
+if errorlevel 1 (
+    echo.
+    echo [ERRO] O Inno Setup nao conseguiu compilar installer.iss.
+    exit /b 1
+)
 
+echo.
+echo [OK] Instalador criado em "%~dp0installer_output\Open-TRCC-Setup-v1.0.0.exe".
+echo A desinstalacao pelo Windows perguntara se deseja remover os dados do usuario.
+exit /b 0

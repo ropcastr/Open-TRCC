@@ -233,7 +233,7 @@ public sealed class HighResHidTransport : ILcdTransport
         _senderThread = new Thread(() => SenderWorkerLoop(generation, stream, signal))
         {
             IsBackground = true,
-            Name = "OpenTRCC-Hid5302-Sender"
+            Name = "Open-TRCC-Hid5302-Sender"
         };
         _senderThread.Start();
     }

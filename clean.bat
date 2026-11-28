@@ -1,12 +1,12 @@
 @echo off
 echo ========================================================
-echo       OpenTRCC - Limpeza de Binarios e Cache
+echo       Open-TRCC - Limpeza de Binarios e Cache
 echo ========================================================
 echo.
 cd /d "%~dp0"
 
 echo Fechando processos antigos se estiverem em execucao...
-taskkill /F /IM OpenTRCC.exe 2>nul
+taskkill /F /IM Open-TRCC.exe 2>nul
 taskkill /F /IM WatercoolerLcd.App.exe 2>nul
 taskkill /F /IM USBLCD.exe 2>nul
 
@@ -35,7 +35,7 @@ echo   Limpeza concluida! Todo o lixo e binarios antigos
 echo   foram removidos com sucesso.
 echo.
 echo   Para compilar tudo limpo: dotnet build
-echo   Para rodar o OpenTRCC:   dotnet run --project src\WatercoolerLcd.App
+echo   Para rodar o Open-TRCC:   dotnet run --project src\WatercoolerLcd.App
 echo ========================================================
 echo.
 pause

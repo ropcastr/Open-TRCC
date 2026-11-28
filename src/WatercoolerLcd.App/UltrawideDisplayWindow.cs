@@ -22,7 +22,7 @@ public sealed class UltrawideDisplayWindow : Window
 
     public UltrawideDisplayWindow()
     {
-        Title = "OpenTRCC Ultrawide Output (0418:5304)";
+        Title = "Open-TRCC Ultrawide Output (0418:5304)";
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;

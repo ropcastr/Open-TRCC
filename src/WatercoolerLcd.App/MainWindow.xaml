@@ -4,30 +4,54 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="OpenTRCC Studio • Thermalright LCD"
-        Icon="Assets/app_logo.png"
+        Title="Open-TRCC Studio • Thermalright LCD"
+        Icon="Assets/app_icon.ico"
         Height="840" Width="1380" MinHeight="640" MinWidth="1020"
         WindowStartupLocation="CenterScreen"
-        Background="#080B12" Foreground="#E7EDF5"
-        FontFamily="Segoe UI" FontSize="12.5"
+        Background="#080910" Foreground="#F1F4FA"
+        FontFamily="Segoe UI" FontSize="13"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
         AllowDrop="True"
         PreviewDragOver="Window_PreviewDragOver"
         Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="14">
+    <Grid Margin="14" Background="#080910" ClipToBounds="True">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-
+        <!-- Assinatura visual do estúdio: luz ambiente fria e violeta, mantida atrás dos controles. -->
+        <Grid Grid.RowSpan="2" IsHitTestVisible="False" ClipToBounds="True">
+            <Ellipse Width="780" Height="620" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-360,0,0,-300" Opacity="0.85">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#586B49E8" Offset="0"/>
+                        <GradientStop Color="#263B6ED0" Offset="0.48"/>
+                        <GradientStop Color="#003B6ED0" Offset="1"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+            <Ellipse Width="900" Height="700" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-440,-420,0" Opacity="0.8">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#4A16D9C7" Offset="0"/>
+                        <GradientStop Color="#243878BA" Offset="0.48"/>
+                        <GradientStop Color="#003878BA" Offset="1"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+        </Grid>
         <!-- ==================== BARRA DE COMANDO SUPERIOR DO ESTÚDIO ==================== -->
-        <Border Grid.Row="0" BorderBrush="#273448" BorderThickness="1" CornerRadius="13" Padding="16,10" Margin="0,0,0,12">
+        <Border Grid.Row="0" BorderBrush="#34445B" BorderThickness="1" CornerRadius="13" Padding="16,10" Margin="0,0,0,12">
+            <Border.Effect>
+                <DropShadowEffect Color="#06090E" BlurRadius="24" ShadowDepth="5" Opacity="0.42"/>
+            </Border.Effect>
             <Border.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#172235" Offset="0"/>
-                    <GradientStop Color="#101824" Offset="0.55"/>
-                    <GradientStop Color="#111D26" Offset="1"/>
+                    <GradientStop Color="#202437" Offset="0"/>
+                    <GradientStop Color="#141A25" Offset="0.55"/>
+                    <GradientStop Color="#102329" Offset="1"/>
                 </LinearGradientBrush>
             </Border.Background>
             <Grid>
@@ -39,25 +63,26 @@
 
                 <!-- Marca + Nome Editável do Tema Atual -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border CornerRadius="9" Width="38" Height="38" Margin="0,0,11,0" ClipToBounds="True" Background="#0C1720" BorderBrush="#55D6C2" BorderThickness="1">
-                        <Image x:Name="ImgHeaderLogo" Source="Assets/app_logo.png" Width="32" Height="32" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <Border CornerRadius="10" Width="42" Height="42" Margin="0,0,12,0" ClipToBounds="True" Background="#0C1720" BorderBrush="#72DCCD" BorderThickness="1.5">
+                        <Image x:Name="ImgHeaderLogo" Source="Assets/app_logo.png" Width="36" Height="36" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Border>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="OpenTRCC" FontSize="15.5" FontWeight="Bold" Foreground="#F8FAFC"/>
+                            <TextBlock Text="Open-TRCC" FontSize="18" FontWeight="Bold" Foreground="#F4F8FC"/>
                             <Border Background="#183B43" BorderBrush="#287C78" BorderThickness="1" CornerRadius="4" Padding="5,0" Margin="7,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="STUDIO" FontSize="9.5" FontWeight="Bold" Foreground="#7AE2D2"/>
+                                <TextBlock Text="ESTÚDIO" FontSize="10.5" FontWeight="Bold" Foreground="#7AE2D2"/>
                             </Border>
                         </StackPanel>
-                        <TextBlock Text="Clique para mover • Arraste cantos para redimensionar • Arraste a bolinha para girar" FontSize="10.5" Foreground="#9AA8BC"/>
+                                <TextBlock Text="Estúdio visual para displays Thermalright" FontSize="12" Foreground="#A3B0C2"/>
                     </StackPanel>
 
-                    <Border Background="#080D18" BorderBrush="#1E2D47" BorderThickness="1" CornerRadius="7" Padding="8,3" VerticalAlignment="Center">
+            <Border Background="#101A27" BorderBrush="#2C3D54" BorderThickness="1" CornerRadius="7" Padding="8,3" VerticalAlignment="Center"
+                    ToolTip="Seu trabalho é restaurado automaticamente na próxima abertura. Use Salvar Tema para exportar um arquivo JSON.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Tema:" FontSize="11" Foreground="#9AA8BC" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="Tema:" FontSize="12" Foreground="#B0BED0" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBox x:Name="TxtThemeName" Width="195" BorderThickness="0" Background="Transparent" Padding="2,1" FontWeight="SemiBold" Text="Painel universal Thermalright" TextChanged="TxtThemeName_TextChanged"/>
                             <Border x:Name="BdUnsavedIndicator" Visibility="Collapsed" Background="#2A1C08" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="TxtUnsavedBadge" Text="Não salvo" FontSize="10" FontWeight="SemiBold" Foreground="#FBBF24"/>
+                                <TextBlock x:Name="TxtUnsavedBadge" Text="Não exportado" FontSize="11" FontWeight="SemiBold" Foreground="#FBBF24"/>
                             </Border>
                         </StackPanel>
                     </Border>
@@ -65,12 +90,12 @@
 
                 <!-- Status Central ao Vivo do Display -->
                 <WrapPanel Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Border Background="#080D18" BorderBrush="#1E2D47" BorderThickness="1" CornerRadius="7" Padding="10,5" Margin="4,0" ToolTip="Estado atual da conexão USB com o watercooler">
+                    <Border Background="#101A27" BorderBrush="#2C3D54" BorderThickness="1" CornerRadius="7" Padding="10,5" Margin="4,0" ToolTip="Estado atual da conexão USB com o watercooler">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="HeaderStatusDot" Width="8" Height="8" Fill="#9AA8BC" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="TxtHeaderDriverBadge" Text="Procurando display..." FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0"/>
-                            <TextBlock Text="  •  " Foreground="#334155" FontSize="11"/>
-                            <TextBlock x:Name="TxtHeaderFpsBadge" Text="30 FPS • 100%" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtHeaderDriverBadge" Text="Procurando display..." FontSize="12.5" FontWeight="SemiBold" Foreground="#E2E8F0"/>
+                            <TextBlock Text="  •  " Foreground="#334155" FontSize="12"/>
+                            <TextBlock x:Name="TxtHeaderFpsBadge" Text="30 FPS • 100%" FontSize="12" Foreground="#A7B5C7" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
                     <Button x:Name="BtnOverviewPauseResume" Content="Pausar USB" Style="{StaticResource SegmentedToolButton}" Padding="9,3" Margin="4,0" Click="BtnToggleUsbPause_Click"/>
@@ -85,6 +110,17 @@
                     <Button x:Name="BtnQuickSaveHeader" Content="Salvar Tema" Style="{StaticResource PrimaryActionButton}" Padding="12,5" Margin="0,0,6,0" ToolTip="Salvar tema em arquivo .json (Ctrl+S)" Click="BtnSaveTheme_Click"/>
                     <Button x:Name="BtnMinimizeToTray" Content="Bandeja" Padding="9,5" ToolTip="Minimizar para a bandeja do Windows" Click="BtnMinimizeToTray_Click"/>
                 </WrapPanel>
+
+                <Border Height="2" VerticalAlignment="Bottom" Margin="8,0,8,0" IsHitTestVisible="False" Opacity="0.92">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#0067E8D2" Offset="0"/>
+                            <GradientStop Color="#FF67E8D2" Offset="0.34"/>
+                            <GradientStop Color="#FF9D82FF" Offset="0.72"/>
+                            <GradientStop Color="#0067E8D2" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
             </Grid>
         </Border>
 
@@ -101,11 +137,21 @@
             <!-- ========================================================================= -->
             <!-- COLUNA ESQUERDA: PALETA CRIATIVA (ELEMENTOS, TEMAS, FUNDO & NUVEM)        -->
             <!-- ========================================================================= -->
-            <Border Grid.Column="0" Background="#111827" BorderBrush="#273448" BorderThickness="1" CornerRadius="13" Padding="13">
+            <Border Grid.Column="0" BorderBrush="#34445B" BorderThickness="1" CornerRadius="13" Padding="13">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#E81B1C2B" Offset="0"/>
+                        <GradientStop Color="#E3121722" Offset="0.62"/>
+                        <GradientStop Color="#E00E131C" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Border.Effect>
+                    <DropShadowEffect Color="#05080D" BlurRadius="20" ShadowDepth="3" Opacity="0.34"/>
+                </Border.Effect>
                 <TabControl x:Name="LeftPaletteTabs">
 
                     <!-- ABA ESQ 0: ADICIONAR ELEMENTOS & CAMADAS -->
-                    <TabItem Header="＋ Elementos">
+                    <TabItem Header="Elementos">
                         <Grid Margin="0,8,0,0">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
@@ -114,65 +160,74 @@
 
                             <!-- Grade Visual de Cartões de Sensores em 1 Clique -->
                             <StackPanel Grid.Row="0" Margin="0,0,0,10">
-                                <TextBlock Text="CLIQUE PARA ADICIONAR NA TELA" FontSize="10.5" FontWeight="Bold" Foreground="#9AA8BC" Margin="2,0,0,6"/>
+                                <TextBlock Text="O que vai no seu display?" FontSize="15" FontWeight="SemiBold" Foreground="#F4F8FC" Margin="2,0,0,3"/>
+                                <TextBlock Text="Clique para adicionar • arraste para posicionar" FontSize="12.5" Foreground="#B8C5D5" Margin="2,0,0,9"/>
                                 <UniformGrid Columns="2">
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="CpuTemp" Margin="0,0,4,6" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="🌡 Temp. CPU" FontSize="12" FontWeight="Bold" Foreground="#00F0FF"/>
-                                            <TextBlock Text="Medidor circular °C" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="CpuTemp" Background="#142A38" BorderBrush="#3A91A3" Margin="0,0,4,6" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#1D3C49" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M12,3 A3,3 0 0 0 9,6 V14.5 A5,5 0 1 0 15,14.5 V6 A3,3 0 0 0 12,3 Z M12,8 V17" Stroke="#64D9E8" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Temp. CPU" FontSize="13" FontWeight="SemiBold" Foreground="#64D9E8"/><TextBlock Text="Medidor de °C" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="GpuTemp" Margin="4,0,0,6" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="🔥 Temp. GPU" FontSize="12" FontWeight="Bold" Foreground="#FB7185"/>
-                                            <TextBlock Text="Medidor circular °C" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="GpuTemp" Background="#30212B" BorderBrush="#9F586B" Margin="4,0,0,6" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#472A35" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M4,17 A8,8 0 1 1 20,17 M12,13 L16,9 M6,18 H18" Stroke="#FB8294" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Temp. GPU" FontSize="13" FontWeight="SemiBold" Foreground="#FB8294"/><TextBlock Text="Medidor de °C" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="CpuLoad" Margin="0,0,4,6" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="⚡ Barra de Uso" FontSize="12" FontWeight="Bold" Foreground="#38BDF8"/>
-                                            <TextBlock Text="Carga CPU / GPU (%)" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="CpuLoad" Background="#192A3B" BorderBrush="#4A7EA3" Margin="0,0,4,6" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#22384A" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M8,8 H16 V16 H8 Z M9,3 V6 M15,3 V6 M9,18 V21 M15,18 V21 M3,9 V15 M6,9 V15 M18,9 V15 M21,9 V15" Stroke="#69BCF6" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Uso do sistema" FontSize="13" FontWeight="SemiBold" Foreground="#69BCF6"/><TextBlock Text="Carga CPU / GPU (%)" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Ram" Margin="4,0,0,6" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="🧠 Memória RAM" FontSize="12" FontWeight="Bold" Foreground="#C084FC"/>
-                                            <TextBlock Text="Cartão digital (%)" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Ram" Background="#29233A" BorderBrush="#7963A4" Margin="4,0,0,6" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#3A304F" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M4,7 H20 V16 H4 Z M7,9 V13 M10,9 V13 M13,9 V13 M16,9 V13 M6,18 V20 M18,18 V20" Stroke="#C39AF7" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Memória RAM" FontSize="13" FontWeight="SemiBold" Foreground="#C39AF7"/><TextBlock Text="Uso e capacidade (%)" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Pump" Margin="0,0,4,6" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="💧 Bomba / Fan" FontSize="12" FontWeight="Bold" Foreground="#34D399"/>
-                                            <TextBlock Text="Rotação RPM ao vivo" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Pump" Background="#192E2B" BorderBrush="#4D8A72" Margin="0,0,4,6" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#264239" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M12,3 C10,7 6,11 6,15 A6,6 0 0 0 18,15 C18,11 14,7 12,3 Z M9,16 A3,3 0 0 0 12,19" Stroke="#66D6A3" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Bomba / fans" FontSize="13" FontWeight="SemiBold" Foreground="#66D6A3"/><TextBlock Text="Rotação em RPM" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Sparkline" Margin="4,0,0,6" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="📈 Gráfico Vivo" FontSize="12" FontWeight="Bold" Foreground="#2DD4BF"/>
-                                            <TextBlock Text="Curva histórica" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Sparkline" Background="#182F35" BorderBrush="#46878B" Margin="4,0,0,6" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#224047" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M4,18 L9,12 L13,15 L20,6 M4,20 H20 M4,4 V20" Stroke="#57D5C4" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Gráfico vivo" FontSize="13" FontWeight="SemiBold" Foreground="#57D5C4"/><TextBlock Text="Curva histórica" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Clock" Margin="0,0,4,0" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="🕒 Relógio" FontSize="12" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                            <TextBlock Text="Hora atual limpa" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="Clock" Background="#202A39" BorderBrush="#62758D" Margin="0,0,4,0" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#303B4C" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 Z M12,7 V12 L16,14" Stroke="#D9E2F0" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Relógio" FontSize="13" FontWeight="SemiBold" Foreground="#D9E2F0"/><TextBlock Text="Hora atual" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
-                                    <Button Style="{StaticResource WidgetTileButton}" Tag="CustomText" Margin="4,0,0,0" Click="BtnQuickAddWidget_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="🔤 Texto Livre" FontSize="12" FontWeight="Bold" Foreground="#FBBF24"/>
-                                            <TextBlock Text="Nome ou frase" FontSize="10.5" Foreground="#94A3B8"/>
-                                        </StackPanel>
+                                    <Button Style="{StaticResource WidgetTileButton}" Tag="CustomText" Background="#332D20" BorderBrush="#9A7942" Margin="4,0,0,0" Click="BtnQuickAddWidget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" Margin="0,0,9,0" CornerRadius="8" Background="#463A27" VerticalAlignment="Center"><Viewbox Width="20" Height="20"><Canvas Width="24" Height="24"><Path Data="M5,6 H19 M12,6 V19 M8,19 H16" Stroke="#F3C469" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Texto livre" FontSize="13" FontWeight="SemiBold" Foreground="#F3C469"/><TextBlock Text="Nome ou frase" FontSize="11.5" Foreground="#A3B0C2"/></StackPanel>
+                                        </Grid>
                                     </Button>
                                 </UniformGrid>
                             </StackPanel>
 
                             <!-- Lista de Camadas Ativas na Tela -->
-                            <Border Grid.Row="1" Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="9" Padding="9">
+                            <Border Grid.Row="1" Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="9" Padding="9">
                                 <DockPanel>
                                     <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
-                                        <TextBlock Text="CAMADAS NA TELA" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="TxtLayerCountBadge" Text="0 elementos" FontSize="10.5" Foreground="#38BDF8" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Camadas no display" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtLayerCountBadge" Text="0 elementos" FontSize="11.5" Foreground="#38BDF8" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                     </Grid>
 
                                     <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
@@ -198,10 +253,11 @@
                     </TabItem>
 
                     <!-- ABA ESQ 1: TEMAS PRONTOS & ARQUIVOS -->
-                    <TabItem Header="🎨 Temas">
+                    <TabItem Header="Temas">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="0,8,4,8">
-                                <TextBlock Text="TEMAS PRONTOS (1 CLIQUE PARA APLICAR)" FontSize="10.5" FontWeight="Bold" Foreground="#9AA8BC" Margin="2,0,0,6"/>
+                                <TextBlock Text="Temas prontos" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="2,0,0,2"/>
+                                <TextBlock Text="Escolha uma base e personalize" FontSize="12.5" Foreground="#A7B5C7" Margin="2,0,0,8"/>
 
                                 <Button Style="{StaticResource WidgetTileButton}" Margin="0,0,0,6" Tag="0" Click="BtnPresetTheme_Click">
                                     <StackPanel>
@@ -209,7 +265,7 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#38BDF8" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Painel Universal Thermalright" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="Limpo e legível em retrato ou paisagem • Hora + 6 cartões" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Limpo e legível em retrato ou paisagem • Hora + 6 cartões" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
@@ -219,7 +275,7 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#00F0FF" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Frozen Warframe Mecha Pro" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="Anéis duplos CPU/GPU + potência e moldura tática" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Anéis duplos CPU/GPU + potência e moldura tática" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
@@ -229,7 +285,7 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#FCEE09" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Cyberpunk Night City" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="Grade 3D neon, medidores circulares e barras" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Grade 3D neon, medidores circulares e barras" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
@@ -239,7 +295,7 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#60A5FA" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Minimalist Glass Dashboard" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="Cartões translúcidos modernos de leitura rápida" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Cartões translúcidos modernos de leitura rápida" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
@@ -249,7 +305,7 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#10B981" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Reactor Sparkline Monitor" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="4 gráficos históricos ao vivo + memória" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="4 gráficos históricos ao vivo + memória" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
@@ -259,7 +315,7 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#FF2E93" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Synthwave Outrun 1984" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="Horizonte retrô animado com medidores neon" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Horizonte retrô animado com medidores neon" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
@@ -269,14 +325,14 @@
                                             <Border Width="10" Height="10" CornerRadius="5" Background="#E2E8F0" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="Dual Gauges Clássico" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock Text="Fundo limpo ideal para vídeos ou GIFs próprios" FontSize="11" Foreground="#94A3B8" Margin="18,2,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Fundo limpo ideal para vídeos ou GIFs próprios" FontSize="12" Foreground="#A7B5C7" Margin="18,2,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Button>
 
                                 <!-- Pacotes e Arquivos -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="IMPORTAR &amp; EXPORTAR ARQUIVOS" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="IMPORTAR &amp; EXPORTAR ARQUIVOS" FontSize="11.5" FontWeight="Bold" Foreground="#A7B5C7" Margin="0,0,0,6"/>
                                         <UniformGrid Columns="2" Margin="0,0,0,4">
                                             <Button x:Name="BtnSaveTheme" Content="Salvar .json" Style="{StaticResource PrimaryActionButton}" Margin="0,0,3,4" Click="BtnSaveTheme_Click"/>
                                             <Button x:Name="BtnLoadTheme" Content="Abrir .json" Margin="3,0,0,4" Click="BtnLoadTheme_Click"/>
@@ -287,12 +343,12 @@
                                 </Border>
 
                                 <!-- Carrossel Automático -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
                                     <StackPanel>
                                         <CheckBox x:Name="ChkEnableCarousel" Content="Alternar temas automaticamente" Margin="0,0,0,6" Checked="ChkEnableCarousel_Changed" Unchecked="ChkEnableCarousel_Changed"/>
                                         <Grid>
-                                            <TextBlock Text="Trocar a cada:" FontSize="11.5" Foreground="#94A3B8"/>
-                                            <TextBlock x:Name="TxtCarouselInterval" Text="15 segundos" FontSize="11.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Trocar a cada:" FontSize="12.5" Foreground="#A7B5C7"/>
+                                            <TextBlock x:Name="TxtCarouselInterval" Text="15 segundos" FontSize="12.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                         </Grid>
                                         <Slider x:Name="SliderCarouselSeconds" Minimum="5" Maximum="120" Value="15" ValueChanged="SliderCarouselSeconds_ValueChanged"/>
                                     </StackPanel>
@@ -302,8 +358,8 @@
                                 <Expander IsExpanded="False">
                                     <Expander.Header>
                                         <StackPanel>
-                                            <TextBlock Text="Temas legados do TRCC oficial" FontWeight="SemiBold" FontSize="11.5" Foreground="#CBD5E1"/>
-                                            <TextBlock x:Name="TxtOfficialThemesFoundCount" Text="0 encontrados" FontSize="10.5" Foreground="#9AA8BC"/>
+                                            <TextBlock Text="Temas legados do TRCC oficial" FontWeight="SemiBold" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            <TextBlock x:Name="TxtOfficialThemesFoundCount" Text="0 encontrados" FontSize="11.5" Foreground="#B0BED0"/>
                                         </StackPanel>
                                     </Expander.Header>
                                     <StackPanel>
@@ -320,28 +376,28 @@
                     </TabItem>
 
                     <!-- ABA ESQ 2: FUNDO, VÍDEO, GIF & MOLDURA -->
-                    <TabItem Header="🎬 Fundo">
+                    <TabItem Header="Fundo">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="0,8,4,8">
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="9" Padding="10" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="9" Padding="10" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="VÍDEO, GIF, FOTO OU EFEITO DE FUNDO" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="Vídeo, GIF, foto ou efeito de fundo" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,6"/>
 
-                                        <Button x:Name="BtnBrowseMedia" Content="📂 Escolher Vídeo / GIF / Foto..." Style="{StaticResource PrimaryActionButton}" Padding="10,8" Margin="0,0,0,6" Click="BtnBrowseMedia_Click"/>
+                                        <Button x:Name="BtnBrowseMedia" Content="Escolher vídeo, GIF ou imagem…" Style="{StaticResource PrimaryActionButton}" Padding="10,8" Margin="0,0,0,6" Click="BtnBrowseMedia_Click"/>
 
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="TxtMediaFilePath" IsReadOnly="True" Text="" FontSize="11" ToolTip="Caminho da mídia atual"/>
+                                            <TextBox x:Name="TxtMediaFilePath" IsReadOnly="True" Text="" FontSize="12" ToolTip="Caminho da mídia atual"/>
                                             <Button x:Name="BtnClearMedia" Grid.Column="1" Content="Limpar" Margin="6,0,0,0" Click="BtnClearMedia_Click"/>
                                         </Grid>
 
                                         <!-- Adaptação Proporcional de Conteúdo (Auto / Largura / Altura / Esticar) -->
-                                        <Border Background="#050811" BorderBrush="#19263E" BorderThickness="1" CornerRadius="7" Padding="8,7" Margin="0,0,0,8">
+                                        <Border Background="#050811" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,7" Margin="0,0,0,8">
                                             <StackPanel>
-                                                <TextBlock Text="ADAPTAÇÃO DO CONTEÚDO AO DISPLAY" FontSize="10" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
+                                                <TextBlock Text="Ajuste do conteúdo ao display" FontSize="12.5" FontWeight="SemiBold" Foreground="#62DCD0" Margin="0,0,0,4"/>
                                                 <ComboBox x:Name="CmbMediaFitMode" Margin="0,0,0,6" SelectionChanged="CmbMediaFitMode_SelectionChanged">
                                                     <ComboBoxItem Content="Proporcional Automático (Preencher tela)" IsSelected="True"/>
                                                     <ComboBoxItem Content="Proporcional Automático (Caber inteiro)"/>
@@ -357,21 +413,21 @@
                                                 </UniformGrid>
 
                                                 <Grid>
-                                                    <TextBlock Text="Enquadramento H / V:" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
-                                                    <Button Content="Centralizar" Style="{StaticResource SegmentedToolButton}" Height="20" FontSize="10" Padding="6,0" HorizontalAlignment="Right" Click="BtnResetMediaOffset_Click"/>
+                                                    <TextBlock Text="Enquadramento H / V:" FontSize="11.5" Foreground="#A7B5C7" VerticalAlignment="Center"/>
+                                                    <Button Content="Centralizar" Style="{StaticResource SegmentedToolButton}" Height="20" FontSize="11" Padding="6,0" HorizontalAlignment="Right" Click="BtnResetMediaOffset_Click"/>
                                                 </Grid>
                                                 <UniformGrid Columns="2" Margin="0,3,0,0">
                                                     <StackPanel Margin="0,0,4,0">
                                                         <Grid>
-                                                            <TextBlock Text="Eixo X:" FontSize="10" Foreground="#9AA8BC"/>
-                                                            <TextBlock x:Name="TxtMediaOffsetXVal" Text="0%" FontSize="10" Foreground="#CBD5E1" HorizontalAlignment="Right"/>
+                                                            <TextBlock Text="Eixo X:" FontSize="11" Foreground="#B0BED0"/>
+                                                            <TextBlock x:Name="TxtMediaOffsetXVal" Text="0%" FontSize="11" Foreground="#CBD5E1" HorizontalAlignment="Right"/>
                                                         </Grid>
                                                         <Slider x:Name="SliderMediaOffsetX" Minimum="-100" Maximum="100" Value="0" Margin="0,1,0,0" ValueChanged="SliderMediaOffset_ValueChanged"/>
                                                     </StackPanel>
                                                     <StackPanel Margin="4,0,0,0">
                                                         <Grid>
-                                                            <TextBlock Text="Eixo Y:" FontSize="10" Foreground="#9AA8BC"/>
-                                                            <TextBlock x:Name="TxtMediaOffsetYVal" Text="0%" FontSize="10" Foreground="#CBD5E1" HorizontalAlignment="Right"/>
+                                                            <TextBlock Text="Eixo Y:" FontSize="11" Foreground="#B0BED0"/>
+                                                            <TextBlock x:Name="TxtMediaOffsetYVal" Text="0%" FontSize="11" Foreground="#CBD5E1" HorizontalAlignment="Right"/>
                                                         </Grid>
                                                         <Slider x:Name="SliderMediaOffsetY" Minimum="-100" Maximum="100" Value="0" Margin="0,1,0,0" ValueChanged="SliderMediaOffset_ValueChanged"/>
                                                     </StackPanel>
@@ -379,7 +435,7 @@
                                             </StackPanel>
                                         </Border>
 
-                                        <TextBlock Text="Ou escolha um efeito animado integrado:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Ou escolha um efeito animado integrado:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,4"/>
                                         <ComboBox x:Name="CmbBackgroundStyle" Margin="0,0,0,8" SelectionChanged="CmbBackgroundStyle_SelectionChanged">
                                             <ComboBoxItem Content="Mídia Própria (Vídeo/GIF/Foto) ou Cor Sólida"/>
                                             <ComboBoxItem Content="Efeito: Núcleo Mecha"/>
@@ -391,14 +447,14 @@
 
                                         <UniformGrid Columns="2" Margin="0,0,0,6">
                                             <StackPanel Margin="0,0,4,0">
-                                                <TextBlock Text="Cor de fundo:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Cor de fundo:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
                                                     <Border x:Name="BdBgColorSwatch" Width="24" Height="24" CornerRadius="4" Background="#090D16" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
                                                     <TextBox x:Name="TxtBgColor" Text="#090D16" TextChanged="TxtBgColor_TextChanged"/>
                                                 </DockPanel>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
-                                                <TextBlock Text="Cor de destaque:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Cor de destaque:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
                                                     <Border x:Name="BdAccentColorSwatch" Width="24" Height="24" CornerRadius="4" Background="#38BDF8" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
                                                     <TextBox x:Name="TxtAccentColor" Text="#38BDF8" TextChanged="TxtAccentColor_TextChanged"/>
@@ -411,9 +467,9 @@
                                 </Border>
 
                                 <!-- Moldura / Máscara -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="9" Padding="10" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="9" Padding="10" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="MOLDURA &amp; MÁSCARA SOBREPOSTA" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="MOLDURA &amp; MÁSCARA SOBREPOSTA" FontSize="11.5" FontWeight="Bold" Foreground="#A7B5C7" Margin="0,0,0,6"/>
                                         <ComboBox x:Name="CmbHudMask" Margin="0,0,0,8" SelectionChanged="CmbHudMask_SelectionChanged">
                                             <ComboBoxItem Content="Sem máscara sobreposta"/>
                                             <ComboBoxItem Content="PNG Transparente Personalizado"/>
@@ -430,18 +486,18 @@
                                                 <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="TxtMaskFilePath" IsReadOnly="True" Text="" FontSize="11"/>
+                                            <TextBox x:Name="TxtMaskFilePath" IsReadOnly="True" Text="" FontSize="12"/>
                                             <Button x:Name="BtnBrowseMask" Grid.Column="1" Content="PNG..." Margin="5,0,4,0" Click="BtnBrowseMask_Click"/>
                                             <Button x:Name="BtnClearMask" Grid.Column="2" Content="Limpar" Click="BtnClearMask_Click"/>
                                         </Grid>
 
                                         <Grid>
-                                            <TextBlock Text="Opacidade da moldura:" FontSize="11.5" Foreground="#CBD5E1"/>
-                                            <TextBlock x:Name="TxtMaskOpacityVal" Text="100%" FontSize="11.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Opacidade da moldura:" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            <TextBlock x:Name="TxtMaskOpacityVal" Text="100%" FontSize="12.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                         </Grid>
                                         <Slider x:Name="SliderMaskOpacity" Minimum="0" Maximum="100" Value="100" ValueChanged="SliderMaskOpacity_ValueChanged"/>
 
-                                        <TextBlock Text="Acabamento das bordas:" FontSize="11" Foreground="#94A3B8" Margin="0,2,0,4"/>
+                                        <TextBlock Text="Acabamento das bordas:" FontSize="12" Foreground="#A7B5C7" Margin="0,2,0,4"/>
                                         <ComboBox x:Name="CmbBezelMode" SelectionChanged="CmbBezelMode_SelectionChanged">
                                             <ComboBoxItem Content="Sem borda externa"/>
                                             <ComboBoxItem Content="Cantos arredondados"/>
@@ -455,11 +511,11 @@
                                     <StackPanel>
                                         <UniformGrid Columns="2" Margin="0,0,0,8">
                                             <StackPanel Margin="0,0,4,0">
-                                                <TextBlock Text="Início (seg):" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Início (seg):" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <TextBox x:Name="TxtVideoTrimStart" Text="0"/>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
-                                                <TextBlock Text="Duração (seg):" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Duração (seg):" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <TextBox x:Name="TxtVideoTrimDuration" Text="10"/>
                                             </StackPanel>
                                         </UniformGrid>
@@ -472,29 +528,29 @@
                     </TabItem>
 
                     <!-- ABA ESQ 3: CAPTURA DE TELA & NUVEM -->
-                    <TabItem Header="🌐 Nuvem">
+                    <TabItem Header="Galeria">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="0,8,4,8">
                                 <!-- Espelhamento de Tela -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="9" Padding="10" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="9" Padding="10" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="ESPELHAR TELA DO PC AO VIVO" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="Espelhar a tela do PC ao vivo" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,6"/>
                                         <CheckBox x:Name="ChkScreenCaptureMode" Content="Transmitir região da área de trabalho" Margin="0,0,0,8" Checked="ChkScreenCaptureMode_Changed" Unchecked="ChkScreenCaptureMode_Changed"/>
                                         <UniformGrid Columns="2" Margin="0,0,0,8">
                                             <StackPanel Margin="0,0,4,4">
-                                                <TextBlock Text="X (px):" FontSize="11" Foreground="#94A3B8"/>
+                                                <TextBlock Text="X (px):" FontSize="12" Foreground="#A7B5C7"/>
                                                 <TextBox x:Name="TxtCapX" Text="0" TextChanged="TxtCaptureRegion_TextChanged"/>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,4">
-                                                <TextBlock Text="Y (px):" FontSize="11" Foreground="#94A3B8"/>
+                                                <TextBlock Text="Y (px):" FontSize="12" Foreground="#A7B5C7"/>
                                                 <TextBox x:Name="TxtCapY" Text="0" TextChanged="TxtCaptureRegion_TextChanged"/>
                                             </StackPanel>
                                             <StackPanel Margin="0,0,4,0">
-                                                <TextBlock Text="Largura:" FontSize="11" Foreground="#94A3B8"/>
+                                                <TextBlock Text="Largura:" FontSize="12" Foreground="#A7B5C7"/>
                                                 <TextBox x:Name="TxtCapW" Text="640" TextChanged="TxtCaptureRegion_TextChanged"/>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
-                                                <TextBlock Text="Altura:" FontSize="11" Foreground="#94A3B8"/>
+                                                <TextBlock Text="Altura:" FontSize="12" Foreground="#A7B5C7"/>
                                                 <TextBox x:Name="TxtCapH" Text="480" TextChanged="TxtCaptureRegion_TextChanged"/>
                                             </StackPanel>
                                         </UniformGrid>
@@ -506,18 +562,18 @@
                                 </Border>
 
                                 <!-- Galeria Online -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="9" Padding="10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="9" Padding="10">
                                     <StackPanel>
-                                        <TextBlock Text="CATÁLOGO ONLINE THERMALRIGHT" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="Galeria Thermalright online" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,6"/>
 
                                         <Border x:Name="BdCloudResolutionNotice" Visibility="Collapsed" Background="#1F180B" BorderBrush="#B45309" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
-                                            <TextBlock x:Name="TxtCloudCompatibilityHint" Text="" FontSize="11" Foreground="#FCD34D" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtCloudCompatibilityHint" Text="" FontSize="12" Foreground="#FCD34D" TextWrapping="Wrap"/>
                                         </Border>
 
-                                        <TextBlock Text="Pasta de resolução:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                        <TextBlock Text="Pasta de resolução:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                         <ComboBox x:Name="CmbCloudResolution" DisplayMemberPath="Label" Margin="0,0,0,8"/>
 
-                                        <TextBlock Text="Código da animação:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                        <TextBlock Text="Código da animação:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                         <TextBox x:Name="TxtCloudAssetId" Text="0001a" Margin="0,0,0,8"/>
 
                                         <WrapPanel Margin="0,0,0,8">
@@ -532,7 +588,7 @@
                                         <Button x:Name="BtnDownloadCloudMp4" Content="Baixar Vídeo (.mp4)" Style="{StaticResource PrimaryActionButton}" Margin="0,0,0,5" Click="BtnDownloadCloudMp4_Click"/>
                                         <Button x:Name="BtnDownloadCloudTr" Content="Baixar Tema (.tr)" Margin="0,0,0,8" Click="BtnDownloadCloudTr_Click"/>
 
-                                        <TextBlock x:Name="TxtCloudStatus" Text="Pronto para buscar na nuvem." FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="TxtCloudStatus" Text="Pronto para buscar na nuvem." FontSize="12" Foreground="#A7B5C7" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -557,12 +613,15 @@
             <!-- ========================================================================= -->
             <!-- COLUNA CENTRAL: GRANDE PALCO INTERATIVO DO DISPLAY + ROTAÇÃO DUPLA 0-360° -->
             <!-- ========================================================================= -->
-            <Border Grid.Column="2" CornerRadius="13" BorderBrush="#34445B" BorderThickness="1" Padding="14">
+            <Border Grid.Column="2" CornerRadius="13" BorderBrush="#3A5368" BorderThickness="1" Padding="14">
+                <Border.Effect>
+                    <DropShadowEffect Color="#05080D" BlurRadius="24" ShadowDepth="4" Opacity="0.38"/>
+                </Border.Effect>
                 <Border.Background>
                     <RadialGradientBrush Center="0.5,0.42" GradientOrigin="0.5,0.42" RadiusX="0.7" RadiusY="0.65">
-                        <GradientStop Color="#1B2A40" Offset="0.0"/>
-                        <GradientStop Color="#101A28" Offset="0.62"/>
-                        <GradientStop Color="#0B111A" Offset="1.0"/>
+                    <GradientStop Color="#E62B3549" Offset="0.0"/>
+                    <GradientStop Color="#E0171D2A" Offset="0.58"/>
+                    <GradientStop Color="#D8090B12" Offset="1.0"/>
                     </RadialGradientBrush>
                 </Border.Background>
 
@@ -585,10 +644,10 @@
 
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border Background="#0E223B" BorderBrush="#0284C7" BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="0,0,8,0">
-                                    <TextBlock x:Name="TxtPreviewResolution" Text="320 × 240 px" FontSize="11" FontWeight="Bold" Foreground="#38BDF8"/>
+                                <TextBlock x:Name="TxtPreviewResolution" Text="320 × 240 px" FontSize="12" FontWeight="Bold" Foreground="#48E2D2"/>
                                 </Border>
-                                <ComboBox x:Name="CmbVirtualResolution" Width="210" MinHeight="26" FontSize="11" ToolTip="Simule telas diferentes ou siga o watercooler conectado" SelectionChanged="CmbVirtualResolution_SelectionChanged">
-                                    <ComboBoxItem Content="Auto (seguir display conectado)" IsSelected="True"/>
+                                <ComboBox x:Name="CmbVirtualResolution" Width="185" MinHeight="26" FontSize="12" ToolTip="Simule telas diferentes ou siga o watercooler conectado" SelectionChanged="CmbVirtualResolution_SelectionChanged">
+                                    <ComboBoxItem Content="Auto (display conectado)" IsSelected="True"/>
                                     <ComboBoxItem Content="320 × 240 — Paisagem Padrão (Warframe)"/>
                                     <ComboBoxItem Content="240 × 320 — Retrato"/>
                                     <ComboBoxItem Content="240 × 240 — Quadrado Compacto"/>
@@ -599,6 +658,11 @@
                                     <ComboBoxItem Content="1920 × 462 — Panorâmico"/>
                                     <ComboBoxItem Content="2560 × 720 — Ultrawide"/>
                                 </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Margin="8,0" VerticalAlignment="Center">
+                                <TextBlock Text="Prévia do display" FontSize="15" FontWeight="SemiBold" Foreground="#F4F8FC"/>
+                                <TextBlock Text="Clique, arraste e ajuste direto na prévia" FontSize="12.5" Foreground="#B8C5D5"/>
                             </StackPanel>
 
                             <WrapPanel Grid.Column="2" VerticalAlignment="Center">
@@ -612,23 +676,61 @@
                     </Border>
 
                     <!-- PALCO CENTRAL DO BLOCO / DISPLAY COM CHASSI FÍSICO ROTACIONÁVEL (0..360°) -->
-                    <Grid Grid.Row="1" Margin="0,2,0,8">
+                    <Grid Grid.Row="1" Margin="0,2,0,8" ClipToBounds="True">
+                        <!-- Marcas de alinhamento do palco: decorativas, fora da área real do LCD. -->
+                        <Ellipse Width="640" Height="640" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 IsHitTestVisible="False" Opacity="0.82">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop Color="#3D8A6CFA" Offset="0"/>
+                                    <GradientStop Color="#243F68C2" Offset="0.48"/>
+                                    <GradientStop Color="#003F68C2" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Stroke="#5576DCCD" StrokeThickness="1" StrokeDashArray="1,5"
+                                 IsHitTestVisible="False" Opacity="0.72"/>
+                        <Ellipse Width="660" Height="430" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Stroke="#3B48A5B8" StrokeThickness="1" StrokeDashArray="2,8"
+                                 IsHitTestVisible="False" Opacity="0.72"/>
+                        <Ellipse Width="360" Height="360" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Stroke="#2855C3B9" StrokeThickness="1" IsHitTestVisible="False"/>
+                        <Ellipse Width="760" Height="560" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.9">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+                                    <GradientStop Color="#4046D9C8" Offset="0"/>
+                                    <GradientStop Color="#263E92B7" Offset="0.42"/>
+                                    <GradientStop Color="#003E92B7" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
                         <ScrollViewer x:Name="PreviewViewportScroll"
                                       HorizontalScrollBarVisibility="Auto"
-                                      VerticalScrollBarVisibility="Auto">
+                                      VerticalScrollBarVisibility="Auto"
+                                      SizeChanged="PreviewViewportScroll_SizeChanged">
                             <Viewbox x:Name="PreviewViewbox"
                                      Stretch="Uniform"
-                                     MaxHeight="430"
+                                     MaxHeight="560"
                                      HorizontalAlignment="Center"
                                      VerticalAlignment="Center"
                                      Margin="10">
                                 <!-- Moldura limpa e simétrica do display (inicia em Paisagem por padrão, sem rótulo fixo de lado) -->
                                 <Border x:Name="HardwareChassisBorder"
-                                        Background="#182235"
-                                        BorderBrush="#364968"
-                                        BorderThickness="2"
-                                        CornerRadius="14"
+                                        BorderBrush="#78D9D0"
+                                        BorderThickness="1.5"
+                                        CornerRadius="16"
                                         Padding="8">
+                                    <Border.Effect>
+                                    <DropShadowEffect Color="#55F2D7" BlurRadius="44" ShadowDepth="0" Opacity="0.58"/>
+                                    </Border.Effect>
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#26364A" Offset="0"/>
+                                            <GradientStop Color="#182434" Offset="0.55"/>
+                                            <GradientStop Color="#111A26" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
                                     <Border.LayoutTransform>
                                         <RotateTransform x:Name="ChassisRotateTransform" Angle="0"/>
                                     </Border.LayoutTransform>
@@ -639,6 +741,8 @@
                                                    Width="320" Height="240"
                                                    Stretch="Fill"
                                                    Cursor="Arrow"
+                                                   SnapsToDevicePixels="True"
+                                                   UseLayoutRounding="True"
                                                    RenderOptions.BitmapScalingMode="HighQuality"
                                                    MouseLeftButtonDown="LcdPreviewImage_MouseLeftButtonDown"
                                                    MouseRightButtonDown="LcdPreviewImage_MouseRightButtonDown"
@@ -653,26 +757,26 @@
                         </ScrollViewer>
 
                         <!-- Coordenada ao vivo flutuante no canto inferior direito do palco -->
-                        <Border Background="#CC080D18" BorderBrush="#1E2D47" BorderThickness="1" CornerRadius="6" Padding="8,3"
+                        <Border Background="#CC080D18" BorderBrush="#2C3D54" BorderThickness="1" CornerRadius="6" Padding="8,3"
                                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" IsHitTestVisible="False">
-                            <TextBlock x:Name="TxtCursorCoords" Text="X: -- | Y: --" FontSize="10.5" Foreground="#94A3B8"/>
+                            <TextBlock x:Name="TxtCursorCoords" Text="X: -- | Y: --" FontSize="11.5" Foreground="#A7B5C7"/>
                         </Border>
                     </Grid>
 
                     <!-- DECK DUPLO INDEPENDENTE: GIRAR DISPLAY (FÍSICO) vs GIRAR IMAGEM (CONTEÚDO USB) -->
                     <UniformGrid Grid.Row="2" Columns="2" Margin="0,0,0,8">
                         <!-- Card 1: GIRAR DISPLAY (Posição Física do Bloco / Ímãs 0°..360°) -->
-                        <Border Background="#0B1220" BorderBrush="#1E2D47" BorderThickness="1" CornerRadius="9" Padding="10,8" Margin="0,0,4,0">
+                        <Border Background="#142131" BorderBrush="#2C3D54" BorderThickness="1" CornerRadius="9" Padding="10,8" Margin="0,0,4,0">
                             <StackPanel>
                                 <Grid Margin="0,0,0,2">
-                                    <TextBlock Text="🔄 GIRAR DISPLAY (BLOCO FÍSICO)" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Girar display" FontSize="13" FontWeight="SemiBold" Foreground="#72DCCD" VerticalAlignment="Center"/>
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <TextBox x:Name="TxtInputDisplayRot" Width="46" Height="22" Padding="2,0" FontSize="11" TextAlignment="Center" Text="0"
+                                        <TextBox x:Name="TxtInputDisplayRot" Width="46" Height="22" Padding="2,0" FontSize="12" TextAlignment="Center" Text="0"
                                                  LostFocus="TxtInputDisplayRot_LostFocus" KeyDown="TxtInputDisplayRot_KeyDown"/>
-                                        <TextBlock Text="°" Foreground="#94A3B8" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                        <TextBlock Text="°" Foreground="#A7B5C7" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock Text="Posição física na prévia (a imagem acompanha junto)" FontSize="10" Foreground="#9AA8BC" Margin="0,0,0,4"/>
+                                <TextBlock Text="Posição do bloco e da imagem na prévia" FontSize="11.5" Foreground="#A3B0C2" Margin="0,0,0,4"/>
                                 <Slider x:Name="SliderDisplayRot" Minimum="0" Maximum="360" Value="0" Margin="0,0,0,4" ValueChanged="SliderDisplayRot_ValueChanged"/>
                                 <UniformGrid Columns="4">
                                     <Button Content="0°" Tag="0" Style="{StaticResource SegmentedToolButton}" Margin="0,0,2,0" Click="BtnQuickDisplayRot_Click"/>
@@ -684,17 +788,17 @@
                         </Border>
 
                         <!-- Card 2: GIRAR IMAGEM (Conteúdo Dentro da Tela & Envio USB 0°..360°) -->
-                        <Border Background="#0B1220" BorderBrush="#1E2D47" BorderThickness="1" CornerRadius="9" Padding="10,8" Margin="4,0,0,0">
+                        <Border Background="#142131" BorderBrush="#2C3D54" BorderThickness="1" CornerRadius="9" Padding="10,8" Margin="4,0,0,0">
                             <StackPanel>
                                 <Grid Margin="0,0,0,2">
-                                    <TextBlock Text="🖼 GIRAR IMAGEM (DENTRO DA TELA)" FontSize="10.5" FontWeight="Bold" Foreground="#34D399" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Girar conteúdo" FontSize="13" FontWeight="SemiBold" Foreground="#72DCCD" VerticalAlignment="Center"/>
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <TextBox x:Name="TxtInputImageRot" Width="46" Height="22" Padding="2,0" FontSize="11" TextAlignment="Center" Text="0"
+                                        <TextBox x:Name="TxtInputImageRot" Width="46" Height="22" Padding="2,0" FontSize="12" TextAlignment="Center" Text="0"
                                                  LostFocus="TxtInputImageRot_LostFocus" KeyDown="TxtInputImageRot_KeyDown"/>
-                                        <TextBlock Text="°" Foreground="#94A3B8" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                        <TextBlock Text="°" Foreground="#A7B5C7" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock Text="Gira a imagem renderizada na tela e enviada ao USB" FontSize="10" Foreground="#9AA8BC" Margin="0,0,0,4"/>
+                                <TextBlock Text="Gira a imagem renderizada na tela e enviada ao USB" FontSize="11" Foreground="#B0BED0" Margin="0,0,0,4"/>
                                 <Slider x:Name="SliderImageRot" Minimum="0" Maximum="360" Value="0" Margin="0,0,0,4" ValueChanged="SliderImageRot_ValueChanged"/>
                                 <UniformGrid Columns="4">
                                     <Button Content="0°" Tag="0" Style="{StaticResource SegmentedToolButton}" Margin="0,0,2,0" Click="BtnQuickImageRot_Click"/>
@@ -708,32 +812,32 @@
 
                     <!-- Faixa Compacta de Sensores ao Vivo -->
                     <UniformGrid Grid.Row="3" Columns="4">
-                        <Border Background="#0B1220" BorderBrush="#19263E" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="0,0,4,0">
+                        <Border Background="#142131" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="0,0,4,0">
                             <StackPanel>
-                                <TextBlock Text="CPU" FontSize="9.5" FontWeight="Bold" Foreground="#9AA8BC"/>
-                                <TextBlock x:Name="TxtCpuLive" Text="-- °C • -- %" FontSize="12" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock x:Name="TxtCpuSubLive" Text="-- MHz • -- W" FontSize="9.5" Foreground="#9AA8BC"/>
+                                <TextBlock Text="CPU" FontSize="10.5" FontWeight="Bold" Foreground="#B0BED0"/>
+                                <TextBlock x:Name="TxtCpuLive" Text="-- °C • -- %" FontSize="13" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                <TextBlock x:Name="TxtCpuSubLive" Text="-- MHz • -- W" FontSize="10.5" Foreground="#B0BED0"/>
                             </StackPanel>
                         </Border>
-                        <Border Background="#0B1220" BorderBrush="#19263E" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="2,0,2,0">
+                        <Border Background="#142131" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="2,0,2,0">
                             <StackPanel>
-                                <TextBlock Text="GPU" FontSize="9.5" FontWeight="Bold" Foreground="#9AA8BC"/>
-                                <TextBlock x:Name="TxtGpuLive" Text="-- °C • -- %" FontSize="12" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock x:Name="TxtGpuSubLive" Text="-- MHz • -- W" FontSize="9.5" Foreground="#9AA8BC"/>
+                                <TextBlock Text="GPU" FontSize="10.5" FontWeight="Bold" Foreground="#B0BED0"/>
+                                <TextBlock x:Name="TxtGpuLive" Text="-- °C • -- %" FontSize="13" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                <TextBlock x:Name="TxtGpuSubLive" Text="-- MHz • -- W" FontSize="10.5" Foreground="#B0BED0"/>
                             </StackPanel>
                         </Border>
-                        <Border Background="#0B1220" BorderBrush="#19263E" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="2,0,2,0">
+                        <Border Background="#142131" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="2,0,2,0">
                             <StackPanel>
-                                <TextBlock Text="RAM &amp; SSD" FontSize="9.5" FontWeight="Bold" Foreground="#9AA8BC"/>
-                                <TextBlock x:Name="TxtRamLive" Text="-- % (-- GB)" FontSize="11.5" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock x:Name="TxtDiskLive" Text="SSD: -- °C" FontSize="9.5" Foreground="#9AA8BC"/>
+                                <TextBlock Text="RAM &amp; SSD" FontSize="10.5" FontWeight="Bold" Foreground="#B0BED0"/>
+                                <TextBlock x:Name="TxtRamLive" Text="-- % (-- GB)" FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                <TextBlock x:Name="TxtDiskLive" Text="SSD: -- °C" FontSize="10.5" Foreground="#B0BED0"/>
                             </StackPanel>
                         </Border>
-                        <Border Background="#0B1220" BorderBrush="#19263E" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="4,0,0,0">
+                        <Border Background="#142131" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="4,0,0,0">
                             <StackPanel>
-                                <TextBlock Text="REDE &amp; USB" FontSize="9.5" FontWeight="Bold" Foreground="#9AA8BC"/>
-                                <TextBlock x:Name="TxtNetLive" Text="↓ 0 • ↑ 0 KB/s" FontSize="11" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock x:Name="TxtFramesSentLive" Text="Quadros: 0" FontSize="9.5" Foreground="#9AA8BC"/>
+                                <TextBlock Text="REDE &amp; USB" FontSize="10.5" FontWeight="Bold" Foreground="#B0BED0"/>
+                                <TextBlock x:Name="TxtNetLive" Text="↓ 0 • ↑ 0 KB/s" FontSize="12" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                <TextBlock x:Name="TxtFramesSentLive" Text="Quadros: 0" FontSize="10.5" Foreground="#B0BED0"/>
                             </StackPanel>
                         </Border>
                     </UniformGrid>
@@ -756,11 +860,21 @@
             <!-- ========================================================================= -->
             <!-- COLUNA DIREITA: INSPETOR DO ELEMENTO SELECIONADO & DISPOSITIVO            -->
             <!-- ========================================================================= -->
-            <Border Grid.Column="4" Background="#111827" BorderBrush="#273448" BorderThickness="1" CornerRadius="13" Padding="13">
+            <Border Grid.Column="4" BorderBrush="#34445B" BorderThickness="1" CornerRadius="13" Padding="13">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#E8171A2B" Offset="0"/>
+                        <GradientStop Color="#E3121722" Offset="0.62"/>
+                        <GradientStop Color="#E00E131C" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Border.Effect>
+                    <DropShadowEffect Color="#05080D" BlurRadius="20" ShadowDepth="3" Opacity="0.34"/>
+                </Border.Effect>
                 <TabControl x:Name="RightInspectorTabs">
 
                     <!-- ABA DIR 0: PROPRIEDADES DO ELEMENTO SELECIONADO -->
-                    <TabItem Header="⚙ Editar Elemento">
+                    <TabItem Header="Editar elemento">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,8,4,8">
                             <StackPanel x:Name="PnlWidgetInspector">
                                 <Grid Margin="0,0,0,8">
@@ -768,18 +882,18 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Elemento:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#94A3B8" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Elemento:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#A7B5C7" FontWeight="SemiBold"/>
                                     <ComboBox x:Name="CmbWidgetSelector" Grid.Column="1" SelectionChanged="CmbWidgetSelector_SelectionChanged"/>
                                 </Grid>
 
                                 <!-- Sensor & Estilo Visual -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
                                     <StackPanel>
-                                        <TextBlock Text="INFORMAÇÃO E FORMATO VISUAL" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
-                                        <TextBlock Text="Sensor exibido:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                <TextBlock Text="Informação e formato visual" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,6"/>
+                                        <TextBlock Text="Sensor exibido:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                         <ComboBox x:Name="CmbMetricType" Margin="0,0,0,7" SelectionChanged="CmbMetricType_SelectionChanged"/>
 
-                                        <TextBlock Text="Estilo do medidor:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                        <TextBlock Text="Estilo do medidor:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                         <ComboBox x:Name="CmbDisplayType" Margin="0,0,0,8" SelectionChanged="CmbDisplayType_SelectionChanged">
                                             <ComboBoxItem Content="Medidor Circular (Arco)"/>
                                             <ComboBoxItem Content="Barra de Progresso"/>
@@ -791,34 +905,34 @@
 
                                         <UniformGrid Columns="2" Margin="0,0,0,6">
                                             <StackPanel Margin="0,0,4,0">
-                                                <TextBlock Text="Rótulo / Título:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Rótulo / Título:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <TextBox x:Name="TxtWidgetLabel" TextChanged="TxtWidgetProps_TextChanged"/>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
-                                                <TextBlock Text="Unidade (°C, %, W):" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Unidade (°C, %, W):" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <TextBox x:Name="TxtWidgetUnit" TextChanged="TxtWidgetProps_TextChanged"/>
                                             </StackPanel>
                                         </UniformGrid>
 
-                                        <TextBlock Text="Texto personalizado (para Texto Livre):" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                        <TextBlock Text="Texto personalizado (para Texto Livre):" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                         <TextBox x:Name="TxtWidgetCustomText" TextChanged="TxtWidgetProps_TextChanged"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Cores Principal e Secundária -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
                                     <StackPanel>
-                                        <TextBlock Text="CORES DO ELEMENTO" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="Cores do elemento" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,6"/>
                                         <UniformGrid Columns="2" Margin="0,0,0,8">
                                             <StackPanel Margin="0,0,4,0">
-                                                <TextBlock Text="Cor principal:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Cor principal:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
                                                     <Border x:Name="BdPrimaryColorSwatch" Width="26" Height="26" CornerRadius="5" Background="#00F0FF" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
                                                     <TextBox x:Name="TxtWidgetColorHex" Text="#00F0FF" TextChanged="TxtWidgetProps_TextChanged"/>
                                                 </DockPanel>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
-                                                <TextBlock Text="Cor secundária:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                                <TextBlock Text="Cor secundária:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
                                                     <Border x:Name="BdSecondaryColorSwatch" Width="26" Height="26" CornerRadius="5" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
                                                     <TextBox x:Name="TxtWidgetSecondaryColorHex" Text="#1E293B" TextChanged="TxtWidgetProps_TextChanged"/>
@@ -827,25 +941,25 @@
                                         </UniformGrid>
 
                                         <WrapPanel Margin="0,0,0,6">
-                                            <Button Content="Ciano" Background="#083344" BorderBrush="#00F0FF" Tag="#00F0FF" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Azul" Background="#0C4A6E" BorderBrush="#38BDF8" Tag="#38BDF8" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Rosa" Background="#4C0519" BorderBrush="#FF2E93" Tag="#FF2E93" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Amarelo" Background="#422006" BorderBrush="#FCEE09" Tag="#FCEE09" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Verde" Background="#064E3B" BorderBrush="#10B981" Tag="#10B981" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Roxo" Background="#3B0764" BorderBrush="#A855F7" Tag="#A855F7" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Laranja" Background="#431407" BorderBrush="#FF9500" Tag="#FF9500" Margin="0,0,4,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
-                                            <Button Content="Branco" Background="#1E293B" BorderBrush="#F8FAFC" Tag="#FFFFFF" Margin="0,0,0,4" Padding="8,3" FontSize="11" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Ciano" Background="#083344" BorderBrush="#00F0FF" Tag="#00F0FF" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Azul" Background="#0C4A6E" BorderBrush="#38BDF8" Tag="#38BDF8" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Rosa" Background="#4C0519" BorderBrush="#FF2E93" Tag="#FF2E93" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Amarelo" Background="#422006" BorderBrush="#FCEE09" Tag="#FCEE09" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Verde" Background="#064E3B" BorderBrush="#10B981" Tag="#10B981" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Roxo" Background="#3B0764" BorderBrush="#A855F7" Tag="#A855F7" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Laranja" Background="#431407" BorderBrush="#FF9500" Tag="#FF9500" Margin="0,0,4,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
+                                            <Button Content="Branco" Background="#1E293B" BorderBrush="#F8FAFC" Tag="#FFFFFF" Margin="0,0,0,4" Padding="8,3" FontSize="12" Click="BtnQuickColor_Click"/>
                                         </WrapPanel>
 
                                         <CheckBox x:Name="ChkDynamicColor" Content="Cor automática por temperatura (Verde → Vermelho)"
-                                                  FontSize="11" IsChecked="True" Checked="ChkDynamicColor_Changed" Unchecked="ChkDynamicColor_Changed"/>
+                                                  FontSize="12" IsChecked="True" Checked="ChkDynamicColor_Changed" Unchecked="ChkDynamicColor_Changed"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Tipografia, Tamanho, Escala e Rotação do Elemento -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
                                     <StackPanel>
-                                        <TextBlock Text="FONTE, TAMANHO &amp; ROTAÇÃO DO ELEMENTO" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock Text="FONTE, TAMANHO &amp; ROTAÇÃO DO ELEMENTO" FontSize="11.5" FontWeight="Bold" Foreground="#A7B5C7" Margin="0,0,0,6"/>
 
                                         <ComboBox x:Name="CmbFontFamily" Margin="0,0,0,6" SelectionChanged="CmbFontFamily_SelectionChanged">
                                             <ComboBoxItem Content="Segoe UI"/>
@@ -863,31 +977,31 @@
                                         </WrapPanel>
 
                                         <Grid>
-                                            <TextBlock Text="Tamanho da fonte:" FontSize="11.5" Foreground="#CBD5E1"/>
-                                            <TextBlock x:Name="TxtValFontSize" Text="15 pt" FontSize="11.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Tamanho da fonte:" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            <TextBlock x:Name="TxtValFontSize" Text="15 pt" FontSize="12.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                         </Grid>
                                         <Slider x:Name="SliderFontSize" Minimum="8" Maximum="48" Value="15" ValueChanged="SliderSizeProps_ValueChanged"/>
 
                                         <UniformGrid Columns="2" Margin="0,0,0,4">
                                             <StackPanel Margin="0,0,4,0">
                                                 <Grid>
-                                                    <TextBlock Text="Raio / Largura:" FontSize="11" Foreground="#CBD5E1"/>
-                                                    <TextBlock x:Name="TxtValRadius" Text="42 px" FontSize="11" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="Raio / Largura:" FontSize="12" Foreground="#CBD5E1"/>
+                                                    <TextBlock x:Name="TxtValRadius" Text="42 px" FontSize="12" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                                 </Grid>
                                                 <Slider x:Name="SliderRadius" Minimum="16" Maximum="240" Value="42" ValueChanged="SliderSizeProps_ValueChanged"/>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
                                                 <Grid>
-                                                    <TextBlock Text="Espessura / Alt.:" FontSize="11" Foreground="#CBD5E1"/>
-                                                    <TextBlock x:Name="TxtValThickness" Text="6 px" FontSize="11" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                                    <TextBlock Text="Espessura / Alt.:" FontSize="12" Foreground="#CBD5E1"/>
+                                                    <TextBlock x:Name="TxtValThickness" Text="6 px" FontSize="12" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                                 </Grid>
                                                 <Slider x:Name="SliderThickness" Minimum="2" Maximum="100" Value="6" ValueChanged="SliderSizeProps_ValueChanged"/>
                                             </StackPanel>
                                         </UniformGrid>
 
                                         <Grid>
-                                            <TextBlock Text="Escala geral:" FontSize="11.5" Foreground="#CBD5E1"/>
-                                            <TextBlock x:Name="TxtValScale" Text="1.00x" FontSize="11.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Escala geral:" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            <TextBlock x:Name="TxtValScale" Text="1.00x" FontSize="12.5" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                         </Grid>
                                         <Slider x:Name="SliderScale" Minimum="0.3" Maximum="3.5" Value="1.0" SmallChange="0.05" LargeChange="0.2" ValueChanged="SliderScale_ValueChanged"/>
                                         <UniformGrid Columns="5" Margin="0,0,0,8">
@@ -899,10 +1013,10 @@
                                         </UniformGrid>
 
                                         <Grid Margin="0,0,0,2">
-                                            <TextBlock Text="Ângulo do elemento:" FontSize="11.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Ângulo do elemento:" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                 <TextBox x:Name="TxtInputRot" Width="48" Height="23" TextAlignment="Center" Padding="2,1" Text="0" LostFocus="TxtInputRot_LostFocus" KeyDown="TxtInputRot_KeyDown"/>
-                                                <TextBlock Text="°" Foreground="#9AA8BC" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                                <TextBlock Text="°" Foreground="#B0BED0" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                             </StackPanel>
                                         </Grid>
                                         <Slider x:Name="SliderRot" Minimum="0" Maximum="360" Value="0" ValueChanged="SliderRot_ValueChanged"/>
@@ -918,15 +1032,15 @@
                                 </Border>
 
                                 <!-- Posição X / Y Fina -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10">
                                     <StackPanel>
-                                        <TextBlock x:Name="TxtPositionSectionHeader" Text="POSIÇÃO FINA (320 × 240 px)" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="TxtPositionSectionHeader" Text="POSIÇÃO FINA (320 × 240 px)" FontSize="11.5" FontWeight="Bold" Foreground="#A7B5C7" Margin="0,0,0,6"/>
 
                                         <Grid Margin="0,0,0,2">
-                                            <TextBlock Text="Horizontal (X):" FontSize="11.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Horizontal (X):" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                 <TextBox x:Name="TxtInputX" Width="52" Height="23" TextAlignment="Center" Padding="2,1" Text="160" LostFocus="TxtInputCoords_LostFocus" KeyDown="TxtInputCoords_KeyDown"/>
-                                                <TextBlock Text="px" Foreground="#9AA8BC" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                                <TextBlock Text="px" Foreground="#B0BED0" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                             </StackPanel>
                                         </Grid>
                                         <Slider x:Name="SliderX" Minimum="-40" Maximum="360" Value="160" ValueChanged="SliderPosition_ValueChanged"/>
@@ -939,10 +1053,10 @@
                                         </UniformGrid>
 
                                         <Grid Margin="0,0,0,2">
-                                            <TextBlock Text="Vertical (Y):" FontSize="11.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Vertical (Y):" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center"/>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                 <TextBox x:Name="TxtInputY" Width="52" Height="23" TextAlignment="Center" Padding="2,1" Text="120" LostFocus="TxtInputCoords_LostFocus" KeyDown="TxtInputCoords_KeyDown"/>
-                                                <TextBlock Text="px" Foreground="#9AA8BC" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                                <TextBlock Text="px" Foreground="#B0BED0" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                             </StackPanel>
                                         </Grid>
                                         <Slider x:Name="SliderY" Minimum="-40" Maximum="280" Value="120" ValueChanged="SliderPosition_ValueChanged"/>
@@ -960,17 +1074,17 @@
                     </TabItem>
 
                     <!-- ABA DIR 1: DISPOSITIVO, BRILHO, FPS & AVANÇADO -->
-                    <TabItem Header="🔌 Dispositivo">
+                    <TabItem Header="Display e sistema">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,8,4,8">
                             <StackPanel>
                                 <!-- Card de Conexão -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                             <Ellipse x:Name="OverviewStatusDot" Width="9" Height="9" Fill="#9AA8BC" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                                            <TextBlock x:Name="TxtOverviewDeviceStatus" Text="Procurando display..." FontSize="12.5" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                            <TextBlock x:Name="TxtOverviewDeviceStatus" Text="Procurando display..." FontSize="13" FontWeight="Bold" Foreground="#F8FAFC"/>
                                         </StackPanel>
-                                        <TextBlock x:Name="TxtOverviewDeviceDetail" Text="Conecte o cabo USB ou edite livremente na prévia." FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                        <TextBlock x:Name="TxtOverviewDeviceDetail" Text="Conecte o cabo USB ou edite livremente na prévia." FontSize="12" Foreground="#A7B5C7" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                                         <Button x:Name="BtnRestartDriver" Content="Reconectar Display USB" Style="{StaticResource PrimaryActionButton}" Margin="0,0,0,6" Click="BtnRestartDriver_Click"/>
                                         <Button x:Name="BtnToggleUsbPause" Content="Pausar Envio ao Hardware" Margin="0,0,0,6" Click="BtnToggleUsbPause_Click"/>
@@ -980,33 +1094,33 @@
                                 </Border>
 
                                 <!-- Brilho & FPS -->
-                                <Border Background="#080D18" BorderBrush="#19263E" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
+                                <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="BRILHO E FLUIDEZ" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Brilho e fluidez" FontSize="13" FontWeight="SemiBold" Foreground="#D7E1ED" Margin="0,0,0,8"/>
 
                                         <Grid>
-                                            <TextBlock Text="Brilho da tela:" FontSize="11.5" Foreground="#CBD5E1"/>
-                                            <TextBlock x:Name="TxtBrightnessVal" Text="100%" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Brilho da tela:" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            <TextBlock x:Name="TxtBrightnessVal" Text="100%" FontSize="12.5" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
                                         </Grid>
                                         <Slider x:Name="SliderBrightness" Minimum="5" Maximum="100" Value="100" ValueChanged="SliderBrightness_ValueChanged"/>
 
                                         <Grid Margin="0,4,0,0">
-                                            <TextBlock Text="Taxa de quadros (FPS alvo):" FontSize="11.5" Foreground="#CBD5E1"/>
-                                            <TextBlock x:Name="TxtFpsTargetVal" Text="30 FPS" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
+                                            <TextBlock Text="Taxa de quadros (FPS alvo):" FontSize="12.5" Foreground="#CBD5E1"/>
+                                            <TextBlock x:Name="TxtFpsTargetVal" Text="30 FPS" FontSize="12.5" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
                                         </Grid>
                                         <Slider x:Name="SliderFps" Minimum="10" Maximum="60" Value="30" ValueChanged="SliderFps_ValueChanged"/>
 
                                         <Separator Margin="0,4,0,8"/>
 
                                         <CheckBox x:Name="ChkStartWithWindows" Content="Iniciar minimizado na bandeja com o Windows"
-                                                  FontSize="11.5" Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed"/>
+                                                  FontSize="12.5" Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed"/>
                                     </StackPanel>
                                 </Border>
 
                                 <!-- Avançado / Diagnóstico -->
                                 <Expander Header="Transporte Avançado &amp; Diagnóstico" IsExpanded="False">
                                     <StackPanel>
-                                        <TextBlock Text="Modo de comunicação:" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Modo de comunicação:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,4"/>
                                         <ComboBox x:Name="CmbDriverMode" Margin="0,0,0,8" SelectionChanged="CmbDriverMode_SelectionChanged">
                                             <ComboBoxItem Content="Automático [Recomendado]" IsSelected="True"/>
                                             <ComboBoxItem Content="SCSI Pass-Through Direto (Admin)"/>
@@ -1014,22 +1128,22 @@
                                             <ComboBoxItem Content="Forçar Ultrawide (0418:5304)"/>
                                         </ComboBox>
 
-                                        <TextBlock Text="Monitor de saída do ultrawide 0418:5304" FontSize="11" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Monitor de saída do ultrawide 0418:5304" FontSize="12" Foreground="#CBD5E1" Margin="0,0,0,4"/>
                                         <ComboBox x:Name="CmbUltrawideMonitor" Margin="0,0,0,4"
                                                   SelectionChanged="CmbUltrawideMonitor_SelectionChanged"/>
-                                        <TextBlock x:Name="TxtUltrawideMonitorStatus" FontSize="10.5" Foreground="#9AA8BC"
+                                        <TextBlock x:Name="TxtUltrawideMonitorStatus" FontSize="11.5" Foreground="#B0BED0"
                                                    TextWrapping="Wrap" Margin="0,0,0,4"/>
                                         <Button Content="Atualizar lista de monitores" Margin="0,0,0,8"
                                                 Click="BtnRefreshUltrawideMonitors_Click"/>
 
                                         <CheckBox x:Name="ChkBigEndianRgb565" Content="Inverter bytes RGB565 (Big-Endian)"
-                                                  FontSize="11" Margin="0,0,0,8" Checked="ChkBigEndianRgb565_Changed" Unchecked="ChkBigEndianRgb565_Changed"/>
+                                                  FontSize="12" Margin="0,0,0,8" Checked="ChkBigEndianRgb565_Changed" Unchecked="ChkBigEndianRgb565_Changed"/>
 
-                                        <Border Background="#050811" BorderBrush="#19263E" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                                        <Border Background="#050811" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
                                             <TextBlock x:Name="TxtBenchDiagnosticsLive"
                                                        Text="Aguardando telemetria..."
                                                        FontFamily="Consolas"
-                                                       FontSize="10.5"
+                                                       FontSize="11.5"
                                                        Foreground="#CBD5E1"
                                                        TextWrapping="Wrap"/>
                                         </Border>
