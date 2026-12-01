@@ -244,47 +244,51 @@ public partial class MainWindow : Window
         _suppressUiEvents = false;
         ClearDirtyState();
 
-        Loaded += (_, _) =>
-        {
-            if (_offlinePreviewOnly)
-            {
-                UpdateHeaderBadges();
-                TxtHeaderDriverBadge.Text = App.Translate("Prévia local • USB desativado");
-                HeaderStatusDot.Fill = BrushStateIdle;
-                BtnOverviewPauseResume.IsEnabled = false;
-                BtnOverviewCalibration.IsEnabled = false;
-                return;
-            }
-
-            Task.Run(() =>
-            {
-                try
-                {
-                    _driver.Start();
-                    Dispatcher.Invoke(() =>
-                    {
-                        ApplyDetectedDriverProfile();
-                        UpdateHeaderBadges();
-                    });
-                }
-                catch (Exception ex)
-                {
-                    _startupDriverError = ex.Message;
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        TxtOverviewDeviceStatus.Text = App.Translate("Display não conectado");
-                        TxtOverviewDeviceDetail.Text = _driver.Mode == LcdDriverMode.DirectScsiPassThrough
-                            ? App.Translate(ex.Message)
-                            : App.Translate("O modo legado precisa de USBLCD.exe. Clique em Reconectar para tentar o transporte SCSI integrado.");
-                        TxtHeaderDriverBadge.Text = App.Translate("Display não conectado");
-                        HeaderStatusDot.Fill = BrushTempWarn;
-                        OverviewStatusDot.Fill = BrushTempWarn;
-                    });
-                }
-            });
-        };
+        StartDeviceServices();
 
         Task.Run(RenderingLoopAsync);
+    }
+
+    private void StartDeviceServices()
+    {
+        if (_offlinePreviewOnly)
+        {
+            UpdateHeaderBadges();
+            TxtHeaderDriverBadge.Text = App.Translate("Prévia local • USB desativado");
+            HeaderStatusDot.Fill = BrushStateIdle;
+            BtnOverviewPauseResume.IsEnabled = false;
+            BtnOverviewCalibration.IsEnabled = false;
+            return;
+        }
+
+        // Do not depend on Window.Loaded: startup with --minimized keeps this window
+        // hidden in the tray, so Loaded never fires and the LCD would remain idle.
+        Task.Run(() =>
+        {
+            try
+            {
+                _driver.Start();
+                Dispatcher.Invoke(() =>
+                {
+                    ApplyDetectedDriverProfile();
+                    UpdateHeaderBadges();
+                });
+            }
+            catch (Exception ex)
+            {
+                _startupDriverError = ex.Message;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    TxtOverviewDeviceStatus.Text = App.Translate("Display não conectado");
+                    TxtOverviewDeviceDetail.Text = _driver.Mode == LcdDriverMode.DirectScsiPassThrough
+                        ? App.Translate(ex.Message)
+                        : App.Translate("O auxiliar USBLCD.exe não foi encontrado ao lado do Open-TRCC. Clique em Reconectar para tentar o transporte SCSI integrado.");
+                    TxtHeaderDriverBadge.Text = App.Translate("Display não conectado");
+                    HeaderStatusDot.Fill = BrushTempWarn;
+                    OverviewStatusDot.Fill = BrushTempWarn;
+                });
+            }
+        });
     }
 
     private LcdMonitorRect? _preferredUltrawideMonitorBounds;
@@ -1013,7 +1017,7 @@ public partial class MainWindow : Window
     private static readonly HashSet<string> SupportedDropExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mp4", ".gif", ".zt", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".mkv", ".avi", ".mov", ".webm",
-        ".tr", ".lzt", ".json", ".dc"
+        ".tr", ".lzt", ".otrcc", ".json", ".dc"
     };
 
     private void Window_PreviewDragOver(object sender, System.Windows.DragEventArgs e)
@@ -1049,18 +1053,21 @@ public partial class MainWindow : Window
         {
             if (ext == ".json")
             {
-                string json = File.ReadAllText(droppedPath);
-                var loaded = JsonSerializer.Deserialize<ThemeConfig>(json);
-                if (loaded != null)
-                {
-                    RecordUndoSnapshot(markDirty: false);
-                    ApplyThemeInstance(loaded, preserveCurrentRotations: false);
-                    ClearDirtyState();
-                }
+                var loaded = LoadOpenTrccThemeJson(droppedPath);
+                RecordUndoSnapshot(markDirty: false);
+                ApplyThemeInstance(loaded, preserveCurrentRotations: false);
+                ClearDirtyState();
+            }
+            else if (ext == ".otrcc")
+            {
+                var loaded = LoadOpenTrccThemePackage(droppedPath);
+                RecordUndoSnapshot(markDirty: false);
+                ApplyThemeInstance(loaded, preserveCurrentRotations: false);
+                ClearDirtyState();
             }
             else if (ext is ".tr" or ".lzt")
             {
-                string importDir = Path.Combine(AppContext.BaseDirectory, "ImportedThemes", Path.GetFileNameWithoutExtension(droppedPath));
+                string importDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Open-TRCC", "ImportedThemes", Path.GetFileNameWithoutExtension(droppedPath));
                 var imported = TrccBinaryFormats.ImportTrPackage(droppedPath, importDir);
                 if (imported != null)
                 {
@@ -2232,17 +2239,42 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = App.Translate("Salvar Tema do Display (.json)"),
-            Filter = App.Translate("Arquivo de Tema JSON (*.json)|*.json"),
-            FileName = $"{(string.IsNullOrWhiteSpace(_theme.Name) ? "MeuTema" : _theme.Name).Replace(' ', '_')}.json"
+            Title = App.Translate("Exportar Tema"),
+            Filter = App.Translate("Pacote Open-TRCC com mídias (*.otrcc)|*.otrcc|Arquivo de Tema JSON (*.json)|*.json"),
+            FilterIndex = 1,
+            AddExtension = false,
+            FileName = (string.IsNullOrWhiteSpace(_theme.Name) ? "MeuTema" : _theme.Name).Replace(' ', '_')
         };
 
         if (dlg.ShowDialog() == true)
         {
-            string json = JsonSerializer.Serialize(_theme, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(dlg.FileName, json);
-            ClearDirtyState();
-            System.Windows.MessageBox.Show(App.Translate("Tema salvo com sucesso!"), App.Translate("Tema Salvo"), MessageBoxButton.OK, MessageBoxImage.Information);
+            try
+            {
+                string outputPath = dlg.FileName;
+                string extension = Path.GetExtension(outputPath);
+                if (string.IsNullOrEmpty(extension))
+                {
+                    extension = dlg.FilterIndex == 1 ? ".otrcc" : ".json";
+                    outputPath += extension;
+                }
+                if (!extension.Equals(".otrcc", StringComparison.OrdinalIgnoreCase) &&
+                    !extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(App.Translate("Escolha a extensão .otrcc ou .json para exportar o tema."));
+
+                if (extension.Equals(".otrcc", StringComparison.OrdinalIgnoreCase))
+                    OpenTrccThemePackage.Save(outputPath, _theme);
+                else
+                    OpenTrccThemeJson.Save(outputPath, _theme);
+                ClearDirtyState();
+                string savedMessage = extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                    ? App.Translate("Tema JSON salvo junto com a pasta de mídias .assets.")
+                    : App.Translate("Tema salvo com sucesso!");
+                System.Windows.MessageBox.Show(savedMessage, App.Translate("Tema Salvo"), MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show($"{App.Translate("Não foi possível exportar o tema:")}\n{ex.Message}", App.Translate("Erro"), MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 
@@ -2250,16 +2282,17 @@ public partial class MainWindow : Window
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = App.Translate("Abrir Tema (.json)"),
-            Filter = App.Translate("Arquivo de Tema JSON (*.json)|*.json")
+            Title = App.Translate("Abrir Tema"),
+            Filter = App.Translate("Temas Open-TRCC e JSON (*.otrcc;*.json)|*.otrcc;*.json|Pacote Open-TRCC (*.otrcc)|*.otrcc|Arquivo de Tema JSON (*.json)|*.json")
         };
 
         if (dlg.ShowDialog() == true)
         {
             try
             {
-                string json = File.ReadAllText(dlg.FileName);
-                var loaded = JsonSerializer.Deserialize<ThemeConfig>(json);
+                var loaded = Path.GetExtension(dlg.FileName).Equals(".otrcc", StringComparison.OrdinalIgnoreCase)
+                    ? LoadOpenTrccThemePackage(dlg.FileName)
+                    : LoadOpenTrccThemeJson(dlg.FileName);
                 if (loaded != null)
                 {
                     RecordUndoSnapshot(markDirty: false);
@@ -2269,9 +2302,26 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"{App.Translate("Erro ao ler JSON:")}\n{App.Translate(ex.Message)}", App.Translate("Erro"), MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show($"{App.Translate("Não foi possível abrir o tema:")}\n{ex.Message}", App.Translate("Erro"), MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+    }
+
+    private static ThemeConfig LoadOpenTrccThemePackage(string packagePath)
+    {
+        string baseName = Path.GetFileNameWithoutExtension(packagePath);
+        string importDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Open-TRCC", "ImportedThemes", "Package_" + baseName + "_" + Guid.NewGuid().ToString("N"));
+        return OpenTrccThemePackage.Load(packagePath, importDirectory);
+    }
+
+    private static ThemeConfig LoadOpenTrccThemeJson(string jsonPath)
+    {
+        string importedMediaRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Open-TRCC", "ImportedThemes", "Json");
+        return OpenTrccThemeJson.Load(jsonPath, importedMediaRoot);
     }
 
     private void BtnImportTr_Click(object sender, RoutedEventArgs e)
@@ -2284,7 +2334,7 @@ public partial class MainWindow : Window
 
         if (dlg.ShowDialog() == true)
         {
-            string importDir = Path.Combine(AppContext.BaseDirectory, "ImportedThemes", Path.GetFileNameWithoutExtension(dlg.FileName));
+            string importDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Open-TRCC", "ImportedThemes", Path.GetFileNameWithoutExtension(dlg.FileName));
             var imported = TrccBinaryFormats.ImportTrPackage(dlg.FileName, importDir);
             if (imported != null)
             {
@@ -3489,7 +3539,7 @@ public partial class MainWindow : Window
             if (ex is FileNotFoundException && !LcdDriver.IsRunningAsAdmin())
             {
                 var elevate = System.Windows.MessageBox.Show(
-                    App.Translate("O modo legado precisa do auxiliar USBLCD.exe, que não é distribuído pelo Open-TRCC.\n\nDeseja tentar o transporte SCSI integrado? O Windows pedirá elevação e o Open-TRCC será reaberto como administrador."),
+                    App.Translate("O auxiliar USBLCD.exe não foi encontrado ao lado do Open-TRCC.\n\nDeseja tentar o transporte SCSI integrado? O Windows pedirá elevação e o Open-TRCC será reaberto como administrador."),
                     App.Translate("Auxiliar USB legado não encontrado"),
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Information);
@@ -3504,6 +3554,7 @@ public partial class MainWindow : Window
                             UseShellExecute = true,
                             Verb = "runas"
                         };
+                        App.ReleaseInstanceMutexForElevatedRestart();
                         System.Diagnostics.Process.Start(startInfo);
                         _isClosingExplicit = true;
                         Close();
@@ -3512,9 +3563,11 @@ public partial class MainWindow : Window
                     catch (System.ComponentModel.Win32Exception startError) when (startError.NativeErrorCode == 1223)
                     {
                         // O usuário cancelou a solicitação do UAC.
+                        App.ReacquireInstanceMutexAfterFailedRestart();
                     }
                     catch (Exception startError)
                     {
+                        App.ReacquireInstanceMutexAfterFailedRestart();
                         System.Windows.MessageBox.Show($"{App.Translate("Não foi possível reabrir o Open-TRCC com elevação:")}\n{startError.Message}", "Open-TRCC", MessageBoxButton.OK, MessageBoxImage.Error);
                     }
                 }

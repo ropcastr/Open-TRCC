@@ -8,6 +8,9 @@ namespace WatercoolerLcd.App;
 public partial class App : System.Windows.Application
 {
     private static readonly string LogFile = ResolveWritableLogPath();
+    private const string InstanceMutexName = "Local\\OpenTRCC-9F82C10E-6F3C-4E7B-8A4D-3D19EF4A7B82";
+    private static Mutex? _instanceMutex;
+    private static bool _ownsInstanceMutex;
 
     private static string GetUserDataDirectory() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -89,6 +92,15 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out bool createdNew);
+        _ownsInstanceMutex = createdNew;
+        if (!createdNew)
+        {
+            SafeLog("Another Open-TRCC instance is already running; this launch will exit.");
+            Shutdown();
+            return;
+        }
+
         SetLanguage(LoadSavedLanguage());
         SafeLog("App OnStartup called.", overwrite: true);
 
@@ -145,5 +157,30 @@ public partial class App : System.Windows.Application
         }
 
         base.OnStartup(e);
+    }
+
+    internal static void ReleaseInstanceMutexForElevatedRestart()
+    {
+        if (!_ownsInstanceMutex || _instanceMutex == null) return;
+        _instanceMutex.ReleaseMutex();
+        _ownsInstanceMutex = false;
+    }
+
+    internal static void ReacquireInstanceMutexAfterFailedRestart()
+    {
+        if (_instanceMutex == null || _ownsInstanceMutex) return;
+        _ownsInstanceMutex = _instanceMutex.WaitOne(0);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (_ownsInstanceMutex)
+        {
+            _instanceMutex?.ReleaseMutex();
+            _ownsInstanceMutex = false;
+        }
+        _instanceMutex?.Dispose();
+        _instanceMutex = null;
+        base.OnExit(e);
     }
 }

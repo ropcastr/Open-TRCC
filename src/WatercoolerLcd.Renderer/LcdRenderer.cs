@@ -533,6 +533,7 @@ public class LcdRenderer : IDisposable
         var candidates = new List<string>
         {
             Path.Combine(baseDir, "ffmpeg.exe"),
+            Path.Combine(baseDir, "thirdparty", "ffmpeg.exe"),
             Path.Combine(baseDir, "_backup_original", "ffmpeg.exe")
         };
 
@@ -540,6 +541,7 @@ public class LcdRenderer : IDisposable
         for (int i = 0; i < 4 && current != null; i++)
         {
             candidates.Add(Path.Combine(current, "ffmpeg.exe"));
+            candidates.Add(Path.Combine(current, "thirdparty", "ffmpeg.exe"));
             candidates.Add(Path.Combine(current, "_backup_original", "ffmpeg.exe"));
             current = Directory.GetParent(current)?.FullName;
         }

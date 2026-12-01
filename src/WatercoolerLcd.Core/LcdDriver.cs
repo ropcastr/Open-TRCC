@@ -208,6 +208,7 @@ public class LcdDriver : IDisposable
             var candidates = new List<string>
             {
                 Path.Combine(baseDir, "USBLCD.exe"),
+                Path.Combine(baseDir, "thirdparty", "USBLCD.exe"),
                 Path.Combine(baseDir, "_backup_original", "USBLCD.exe")
             };
 
@@ -215,6 +216,7 @@ public class LcdDriver : IDisposable
             for (int i = 0; i < 4 && current != null; i++)
             {
                 candidates.Add(Path.Combine(current, "USBLCD.exe"));
+                candidates.Add(Path.Combine(current, "thirdparty", "USBLCD.exe"));
                 candidates.Add(Path.Combine(current, "_backup_original", "USBLCD.exe"));
                 current = Directory.GetParent(current)?.FullName;
             }
@@ -312,7 +314,7 @@ public class LcdDriver : IDisposable
             return;
         }
 
-        // Não deixe um MMF sem consumidor: o driver original não é redistribuído com o projeto.
+        // Não crie os buffers de memória compartilhada se o USBLCD.exe não estiver presente para consumi-los.
         if (!File.Exists(_driverExecutablePath))
         {
             _lastSpiScsiError = $"Executável auxiliar USBLCD.exe não encontrado: {_driverExecutablePath}";

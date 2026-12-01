@@ -30,6 +30,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
+if exist "thirdparty\USBLCD.exe" copy /y "thirdparty\USBLCD.exe" "%OUTPUT%\USBLCD.exe" >nul
+if exist "thirdparty\ffmpeg.exe" copy /y "thirdparty\ffmpeg.exe" "%OUTPUT%\ffmpeg.exe" >nul
+if exist "THIRD-PARTY-NOTICES.md" copy /y "THIRD-PARTY-NOTICES.md" "%OUTPUT%\THIRD-PARTY-NOTICES.md" >nul
+
 echo.
 echo [OK] Build de teste pronta em "%OUTPUT%".
 exit /b 0

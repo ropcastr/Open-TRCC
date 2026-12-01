@@ -7,7 +7,8 @@ publish/
 .vs/
 TestResults/
 
-# Reverse-engineered original Thermalright package (keep local only)
+# Local third-party helper binaries bundled at packaging time (USBLCD.exe, ffmpeg.exe)
+/thirdparty/
 /_backup_original/
 
 # Local diagnostics and developer state

@@ -16,103 +16,192 @@
 
 ![Open-TRCC Studio interface](assets/open-trcc-studio.png)
 
-## What it does
+---
 
-Open-TRCC is an open-source desktop application for creating and managing layouts for LCDs found on Thermalright liquid coolers and related displays. Its editor adapts the logical canvas to the selected or detected display profile instead of assuming one fixed panel size.
+## English
+
+Open-TRCC is an open-source Windows application for creating and managing layouts for LCDs found on Thermalright liquid coolers and related displays. Its editor follows the selected or detected display profile instead of assuming one fixed canvas size.
+
+### Features
 
 - Arrange display elements by dragging them on the preview or editing their properties.
-- Add CPU/GPU temperatures and usage, memory, pump/fan data, graphs, clocks, and custom text.
-- Customize color, typography, size, rotation, position, background, and other widget settings.
-- Work with images and video backgrounds, save and load themes, and use the online gallery when available.
+- Add CPU/GPU temperatures and usage, memory, pump and fan data, graphs, clocks, and custom text.
+- Customize color, typography, size, rotation, position, background, and widget appearance.
+- Work with images, GIFs, videos, and Thermalright `.zt` animations.
 - Preview themes locally without a connected display.
-- Keep the display and image rotations in a saved theme.
+- Keep display and image rotations in saved themes.
 - Minimize to the system tray and optionally start with Windows.
+- Use the online gallery when available.
 
-The interface is available in English (United States) and Portuguese (Brazil). It follows the Windows display language on first launch and remembers the language selected in **Display & system**. The application is designed to support multiple Thermalright display families; a catalog entry alone does not mean that a transport has been confirmed on hardware.
+The interface is available in English (United States) and Portuguese (Brazil). It follows the Windows display language on first launch and remembers the language selected in **Display & system**.
 
-## Compatibility status
+### Theme files
 
-The only physical device used for validation so far is the **Frozen Warframe / Elite Vision 320 × 240** SPI/SCSI display. Other profiles and transports may be implemented or identified from protocol analysis, but still need validation with the corresponding hardware.
+- **`.otrcc`** is the recommended format for sharing a complete theme. It is a single portable file containing the theme and its background and mask media.
+- **JSON** is available for direct editing and automation. Export creates a sibling `name.assets` folder and stores relative media paths in the JSON. Keep the JSON and its `.assets` folder together when sharing them. On import, Open-TRCC copies the media into the current user's `%LOCALAPPDATA%\Open-TRCC\ImportedThemes` folder.
+- **Thermalright `.tr` / `.lzt`** files can be imported and exported. Open-TRCC `.tr` exports include the standard Thermalright payload and a private metadata extension that preserves Open-TRCC settings and media when the file is reimported into Open-TRCC. The original Thermalright application may ignore that extension; use `.otrcc` to share every Open-TRCC feature with other Open-TRCC users.
+
+### Compatibility status
+
+The only physical device used for validation so far is the **Frozen Warframe / Elite Vision 320 × 240** SPI/SCSI display. A catalog entry or successful USB detection does not by itself mean that a model's display transport has been physically validated.
 
 | Device family | Status |
 | --- | --- |
 | Frozen Warframe / Elite Vision 320 × 240 | Physically validated on the available device |
-| Other SPI/SCSI model codes | Cataloged; verify the exact model and helper requirements |
+| Other SPI/SCSI model codes | Cataloged; check the exact model and helper requirements |
 | USB HID `0416:5302` | Transport implemented; physical validation is pending |
-| Ultrawide USB HID `0418:5304` | Detection and monitor association are present; frame transport is not validated and must be treated as experimental |
-| Other Thermalright USB devices | May be detected or cataloged without having a supported display transport |
+| Ultrawide USB HID `0418:5304` | Detection and monitor association are present; frame transport is experimental and not validated |
+| Other Thermalright USB devices | May be detected or cataloged without a supported display transport |
 
-Do not force an unverified device profile or send speculative frames to unknown hardware. If your display is not detected correctly, use local preview and open an issue with the model name, USB VID/PID, panel resolution, and an exported diagnostic report. Remove serial numbers and other private information before attaching diagnostic files.
+Do not force an unverified device profile or send speculative frames to unknown hardware. If your display is not detected correctly, use local preview and open an issue with the cooler model, USB VID/PID, panel resolution, and an exported diagnostic report. Review diagnostic files and remove private information before attaching them.
 
-## Install on Windows
+### Install on Windows
 
 1. Open the [latest release](https://github.com/ropcastr/Open-TRCC/releases/latest) and download `Open-TRCC-Setup-v1.0.0.exe`.
 2. Run the installer. It installs Open-TRCC for the current Windows user and does not require an administrator account.
 3. Choose whether to add a desktop shortcut or start Open-TRCC with Windows.
 4. Launch **Open-TRCC** from the Start menu.
 
-The installer includes the .NET runtime required by the application. During uninstall, Windows offers to remove the user's themes, preferences, cache, and logs; choosing **No** keeps them for a later reinstall.
+The installer includes the .NET runtime required by the application, `USBLCD.exe` for legacy SPI/SCSI shared-memory displays, and `ffmpeg.exe` for video background import and trimming. Third-party license information is installed alongside the application in `THIRD-PARTY-NOTICES.md`. During uninstall, Windows offers to remove the user's themes, preferences, cache, and logs; choosing **No** keeps them for a later reinstall.
 
-### Thermalright helper files
+If `USBLCD.exe` is removed or blocked, clicking **Reconnect USB display** offers to try the integrated direct SCSI transport. Windows requests administrator permission only for that attempt.
 
-Open-TRCC does not redistribute executables from Thermalright's original application. If the legacy shared-memory transport cannot find `USBLCD.exe`, reconnecting offers to try the integrated direct SCSI transport; Windows will ask for administrator permission only for that attempt. Video import and conversion may require `ffmpeg.exe`. These original helper files are not included in the source repository or installer.
-
-The modern HID and ultrawide code paths do not make every cataloged model supported. Consult the compatibility table above and report hardware validation separately from detection or static protocol analysis.
-
-## First use
+### First use
 
 1. Connect the cooler's USB cable and start Open-TRCC. If no supported display is connected, the editor still works in local preview mode.
-2. Check the resolution badge above the preview. Set the canvas to **Auto (display connected)** or choose a documented resolution manually.
+2. Check the resolution badge above the preview. Choose **Auto (connected display)** or select a documented resolution manually.
 3. In **Elements**, click an element to add it, then drag it on the display preview. Select it in the layer list to edit its details on the right.
-4. Use the **Background**, **Themes**, and **Gallery** tabs to choose a starting point. Adjust the display rotation and image rotation separately when the panel is mounted in portrait orientation.
-5. Click **Save Theme** to save a reusable JSON theme, or use the theme export/import controls for compatible Thermalright formats.
+4. Use the **Background**, **Themes**, and **Gallery** tabs to choose a starting point. Adjust display rotation and image rotation separately when the panel is mounted in portrait orientation.
+5. Click **Save Theme** and choose `.otrcc` for one-file sharing, or choose JSON and keep its generated `.assets` folder beside it.
 
-The preview is a design surface and does not prove that a particular USB transport is compatible. When using Auto resolution, Open-TRCC follows the active detected profile; manual selection is useful for offline design and preview.
+The preview is a design surface; it does not prove that a particular USB transport is compatible. Manual resolution selection is useful for offline design and preview.
 
-## Build from source
+### Build from source
 
-### Requirements
+Requirements:
 
 - Windows 10 or 11, x64
 - .NET 9 SDK
-- Inno Setup 6 or 7 to build the Windows installer
-
-Clone the repository, then run:
+- Inno Setup 6 or 7 to build the installer
+- `USBLCD.exe` and a static x64 `ffmpeg.exe` in `thirdparty/` to package the helper tools
 
 ```powershell
 dotnet restore WatercoolerLcd.sln
 dotnet build WatercoolerLcd.sln -c Release
 ```
 
-To publish a self-contained test build, run `builder.bat`. To create the installer, run `build_installer.bat`. The installer is written to `installer_output/` and is intentionally ignored by Git; attach it to a GitHub Release instead of committing it to the source tree.
+Run `builder.bat` to publish a self-contained test build. Run `build_installer.bat` to create the Windows installer in `installer_output/`. The installer and local third-party binaries are intentionally excluded from Git; attach the installer to a GitHub Release.
 
-The project does not include the reverse-engineered original package, `USBLCD.exe`, or `ffmpeg.exe`. The local `_backup_original/` directory is ignored by Git. Build output and release artifacts are created locally and should be reviewed before distribution.
+### Project layout
 
-## Project layout
-
-- `src/WatercoolerLcd.App` — WPF desktop interface and application lifecycle.
+- `src/WatercoolerLcd.App` — WPF interface and application lifecycle.
 - `src/WatercoolerLcd.Core` — device profiles, detection, and display transports.
-- `src/WatercoolerLcd.Renderer` — logical canvas, themes, image rendering, and Thermalright formats.
+- `src/WatercoolerLcd.Renderer` — logical canvas, themes, rendering, and theme formats.
 - `src/WatercoolerLcd.Telemetry` — system and hardware metrics.
-- `tests/WatercoolerLcd.Core.Tests` — protocol and core tests.
-- `REVERSE_ENGINEERING_SPEC.md` — protocol and format research notes.
+- `tests/WatercoolerLcd.Core.Tests` — core and protocol tests.
+- `REVERSE_ENGINEERING_SPEC.md` — protocol and format research notes (local development material).
 
-The `docs/` folder contains local development handoff material and is intentionally excluded from Git. Community-facing setup and compatibility information belongs in this README and the issue tracker.
+The `docs/` folder contains local development handoff material and is intentionally excluded from Git. Public setup and compatibility information belongs in this README and the issue tracker.
 
-## Contributing and support
+### Contributing and support
 
-Please include the cooler/display model, Windows version, expected and detected resolution, and a diagnostic export when reporting a transport problem. Do not include private logs or diagnostic data without reviewing them first. Contributions that add a device profile should state whether the result is based on static analysis, emulator/local preview, or physical hardware validation.
+When reporting a transport issue, include the cooler/display model, Windows version, expected and detected resolution, and a diagnostic export. Do not attach private logs or diagnostics without reviewing them. Contributions that add a device profile should state whether the result is based on static analysis, local preview, or physical hardware validation.
 
-## License and trademarks
+### License and trademarks
 
-Open-TRCC is distributed under the [MIT License](LICENSE). Thermalright and product names are trademarks of their respective owners. Open-TRCC is an independent community project and is not affiliated with or endorsed by Thermalright.
+Open-TRCC is distributed under the [MIT License](LICENSE). Bundled third-party helper binaries and open-source dependencies are covered by their respective licenses documented in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). Thermalright and product names are trademarks of their respective owners. Open-TRCC is an independent community project and is not affiliated with or endorsed by Thermalright.
 
 ---
 
-## Português
+## Português (Brasil)
 
-O Open-TRCC é um estúdio para Windows para criar e gerenciar layouts para displays LCD de watercoolers e outros dispositivos Thermalright. O canvas segue a resolução selecionada ou detectada e permite posicionar elementos arrastando na prévia. Temas podem ser salvos e carregados, e as rotações do display e da imagem são independentes.
+O Open-TRCC é um aplicativo open source para Windows que permite criar e gerenciar layouts para LCDs de watercoolers Thermalright e displays relacionados. O editor acompanha o perfil selecionado ou detectado, sem depender de um canvas fixo.
 
-Baixe o instalador na página de [releases](https://github.com/ropcastr/Open-TRCC/releases/latest). A interface está disponível em português do Brasil e inglês dos Estados Unidos; por padrão, segue o idioma do Windows e salva a escolha feita em **Display e sistema**. A única unidade validada fisicamente até agora é o **Frozen Warframe / Elite Vision 320 × 240**. O HID `0416:5302` ainda aguarda validação em hardware e o ultrawide `0418:5304` deve ser considerado experimental. Não confunda um modelo catalogado ou detectado com transporte validado.
+### Recursos
 
-O instalador não redistribui executáveis do aplicativo original da Thermalright. Se o transporte legado não encontrar `USBLCD.exe`, ao reconectar o display a aplicação oferece tentar o transporte SCSI direto integrado; o Windows solicitará elevação apenas para essa tentativa. Recursos de vídeo podem precisar de `ffmpeg.exe`. Esses auxiliares não acompanham o instalador.
+- Posicione elementos arrastando-os na prévia ou editando suas propriedades.
+- Adicione temperaturas e uso de CPU/GPU, memória, bomba e ventoinhas, gráficos, frequências e textos personalizados.
+- Personalize cores, tipografia, tamanho, rotação, posição, fundo e aparência dos elementos.
+- Use imagens, GIFs, vídeos e animações Thermalright `.zt`.
+- Edite temas em prévia local mesmo sem um display conectado.
+- Salve as rotações do display e da imagem nos temas.
+- Minimize o aplicativo para a bandeja e escolha se ele inicia com o Windows.
+- Acesse a galeria online quando disponível.
+
+A interface está disponível em português do Brasil e inglês dos Estados Unidos. Na primeira execução, ela segue o idioma do Windows e depois lembra o idioma escolhido em **Display e sistema**.
+
+### Arquivos de tema
+
+- **`.otrcc`** é o formato recomendado para compartilhar um tema completo. É um único arquivo portátil que contém o tema e as mídias de fundo e máscara.
+- **JSON** está disponível para edição direta e automação. A exportação cria uma pasta irmã `nome.assets` e grava caminhos relativos para as mídias no JSON. Mantenha o JSON e sua pasta `.assets` juntos ao compartilhar. Na importação, o Open-TRCC copia as mídias para `%LOCALAPPDATA%\Open-TRCC\ImportedThemes` do usuário atual.
+- **Arquivos Thermalright `.tr` / `.lzt`** podem ser importados e exportados. Os `.tr` exportados pelo Open-TRCC incluem o payload padrão Thermalright e uma extensão privada que preserva as configurações e mídias do Open-TRCC quando o arquivo é reimportado no Open-TRCC. O aplicativo original da Thermalright pode ignorar essa extensão; use `.otrcc` para compartilhar todos os recursos com outros usuários do Open-TRCC.
+
+### Compatibilidade
+
+O único dispositivo validado fisicamente até agora é o display SPI/SCSI **Frozen Warframe / Elite Vision 320 × 240**. Um modelo estar no catálogo ou ser detectado via USB não significa, por si só, que o transporte de vídeo foi validado fisicamente.
+
+| Família de dispositivos | Estado |
+| --- | --- |
+| Frozen Warframe / Elite Vision 320 × 240 | Validado fisicamente no dispositivo disponível |
+| Outros códigos de modelo SPI/SCSI | Catalogados; confira o modelo e os requisitos do auxiliar |
+| USB HID `0416:5302` | Transporte implementado; validação física pendente |
+| USB HID ultrawide `0418:5304` | Detecção e associação de monitor disponíveis; transporte de quadros experimental e não validado |
+| Outros dispositivos USB Thermalright | Podem ser detectados ou catalogados sem transporte de display suportado |
+
+Não force um perfil não verificado nem envie quadros especulativos a dispositivos desconhecidos. Se o display não for detectado corretamente, use a prévia local e abra uma issue informando o modelo do watercooler, VID/PID USB, resolução do painel e um relatório de diagnóstico exportado. Revise o diagnóstico e remova dados privados antes de anexá-lo.
+
+### Instalação no Windows
+
+1. Acesse a [release mais recente](https://github.com/ropcastr/Open-TRCC/releases/latest) e baixe `Open-TRCC-Setup-v1.0.0.exe`.
+2. Execute o instalador. O Open-TRCC é instalado para o usuário atual e não exige uma conta de administrador.
+3. Escolha se deseja criar um atalho na área de trabalho e se quer iniciar o Open-TRCC com o Windows.
+4. Abra o **Open-TRCC** pelo menu Iniciar.
+
+O instalador inclui o runtime .NET necessário, o `USBLCD.exe` para displays SPI/SCSI legados com memória compartilhada e o `ffmpeg.exe` para importar e recortar vídeos. As licenças de terceiros ficam junto ao aplicativo em `THIRD-PARTY-NOTICES.md`. Ao desinstalar, o Windows pergunta se deve remover temas, preferências, cache e logs do usuário; escolher **Não** mantém esses arquivos para uma instalação futura.
+
+Se o `USBLCD.exe` for removido ou bloqueado, ao clicar em **Reconectar Display USB** o aplicativo oferece tentar o transporte SCSI direto integrado. O Windows pede elevação de administrador somente nessa tentativa.
+
+### Primeira utilização
+
+1. Conecte o cabo USB do watercooler e abra o Open-TRCC. Se nenhum display compatível estiver conectado, o editor ainda funciona em prévia local.
+2. Confira a resolução acima da prévia. Selecione **Auto (display conectado)** ou escolha manualmente uma resolução documentada.
+3. Em **Elementos**, clique em um item para adicioná-lo e arraste-o na prévia do display. Selecione-o na lista de camadas para editar suas propriedades à direita.
+4. Use as abas **Fundo**, **Temas** e **Galeria** para escolher uma base. Se o painel estiver montado em retrato, ajuste separadamente a rotação física do display e a rotação da imagem.
+5. Clique em **Salvar Tema** e escolha `.otrcc` para compartilhar um único arquivo ou JSON mantendo junto a pasta `.assets` criada na exportação.
+
+A prévia serve para criar o layout e não comprova a compatibilidade de um transporte USB. A seleção manual de resolução é útil para criar e visualizar temas offline.
+
+### Compilar o projeto
+
+Requisitos:
+
+- Windows 10 ou 11, x64
+- .NET 9 SDK
+- Inno Setup 6 ou 7 para compilar o instalador
+- `USBLCD.exe` e uma build estática x64 do `ffmpeg.exe` na pasta `thirdparty/` para incluir os auxiliares
+
+```powershell
+dotnet restore WatercoolerLcd.sln
+dotnet build WatercoolerLcd.sln -c Release
+```
+
+Execute `builder.bat` para gerar uma build autocontida de teste. Execute `build_installer.bat` para criar o instalador do Windows em `installer_output/`. O instalador e os binários locais de terceiros são excluídos do Git; anexe o instalador a uma GitHub Release.
+
+### Estrutura do projeto
+
+- `src/WatercoolerLcd.App` — interface WPF e ciclo de vida do aplicativo.
+- `src/WatercoolerLcd.Core` — perfis de dispositivos, detecção e transportes de display.
+- `src/WatercoolerLcd.Renderer` — canvas lógico, temas, renderização e formatos de tema.
+- `src/WatercoolerLcd.Telemetry` — métricas do sistema e do hardware.
+- `tests/WatercoolerLcd.Core.Tests` — testes do núcleo e dos protocolos.
+- `REVERSE_ENGINEERING_SPEC.md` — notas de pesquisa de protocolos e formatos (material local de desenvolvimento).
+
+A pasta `docs/` contém material local de continuidade do desenvolvimento e é intencionalmente excluída do Git. Informações públicas de instalação e compatibilidade ficam neste README e no rastreador de issues.
+
+### Contribuições e suporte
+
+Ao relatar um problema de transporte, informe o modelo do watercooler/display, versão do Windows, resoluções esperada e detectada e um diagnóstico exportado. Não anexe logs ou diagnósticos privados sem revisá-los. Contribuições que adicionem perfis de dispositivos devem informar se o resultado veio de análise estática, prévia local ou validação física.
+
+### Licença e marcas
+
+O Open-TRCC é distribuído sob a [Licença MIT](LICENSE). Os binários auxiliares e dependências open source de terceiros seguem suas próprias licenças, descritas em [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). Thermalright e nomes de produtos são marcas registradas de seus respectivos proprietários. O Open-TRCC é um projeto comunitário independente, sem afiliação ou endosso da Thermalright.

@@ -77,7 +77,7 @@
                     </StackPanel>
 
             <Border Background="#101A27" BorderBrush="#2C3D54" BorderThickness="1" CornerRadius="7" Padding="8,3" VerticalAlignment="Center"
-                    ToolTip="Seu trabalho é restaurado automaticamente na próxima abertura. Use Salvar Tema para exportar um arquivo JSON.">
+                    ToolTip="Seu trabalho é restaurado automaticamente na próxima abertura. Exporte um pacote Open-TRCC com mídias incluídas ou um arquivo JSON.">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="Tema:" FontSize="12" Foreground="#B0BED0" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBox x:Name="TxtThemeName" Width="195" BorderThickness="0" Background="Transparent" Padding="2,1" FontWeight="SemiBold" Text="Painel universal Thermalright" TextChanged="TxtThemeName_TextChanged"/>
@@ -106,8 +106,8 @@
                 <WrapPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="BtnUndo" Content="↶ Desfazer" Style="{StaticResource SegmentedToolButton}" Padding="9,3" Margin="0,0,4,0" IsEnabled="False" ToolTip="Desfazer (Ctrl+Z)" Click="BtnUndo_Click"/>
                     <Button x:Name="BtnRedo" Content="↷ Refazer" Style="{StaticResource SegmentedToolButton}" Padding="9,3" Margin="0,0,8,0" IsEnabled="False" ToolTip="Refazer (Ctrl+Y)" Click="BtnRedo_Click"/>
-                    <Button Content="Abrir..." Padding="10,5" Margin="0,0,6,0" ToolTip="Abrir arquivo de tema .json" Click="BtnLoadTheme_Click"/>
-                    <Button x:Name="BtnQuickSaveHeader" Content="Salvar Tema" Style="{StaticResource PrimaryActionButton}" Padding="12,5" Margin="0,0,6,0" ToolTip="Salvar tema em arquivo .json (Ctrl+S)" Click="BtnSaveTheme_Click"/>
+                    <Button Content="Abrir..." Padding="10,5" Margin="0,0,6,0" ToolTip="Abrir pacote Open-TRCC ou tema JSON" Click="BtnLoadTheme_Click"/>
+                    <Button x:Name="BtnQuickSaveHeader" Content="Salvar Tema" Style="{StaticResource PrimaryActionButton}" Padding="12,5" Margin="0,0,6,0" ToolTip="Exportar pacote Open-TRCC ou JSON (Ctrl+S)" Click="BtnSaveTheme_Click"/>
                     <Button x:Name="BtnMinimizeToTray" Content="Bandeja" Padding="9,5" ToolTip="Minimizar para a bandeja do Windows" Click="BtnMinimizeToTray_Click"/>
                 </WrapPanel>
 
@@ -334,8 +334,8 @@
                                     <StackPanel>
                                         <TextBlock Text="IMPORTAR &amp; EXPORTAR ARQUIVOS" FontSize="11.5" FontWeight="Bold" Foreground="#A7B5C7" Margin="0,0,0,6"/>
                                         <UniformGrid Columns="2" Margin="0,0,0,4">
-                                            <Button x:Name="BtnSaveTheme" Content="Salvar .json" Style="{StaticResource PrimaryActionButton}" Margin="0,0,3,4" Click="BtnSaveTheme_Click"/>
-                                            <Button x:Name="BtnLoadTheme" Content="Abrir .json" Margin="3,0,0,4" Click="BtnLoadTheme_Click"/>
+                                            <Button x:Name="BtnSaveTheme" Content="Exportar Tema" Style="{StaticResource PrimaryActionButton}" Margin="0,0,3,4" Click="BtnSaveTheme_Click"/>
+                                            <Button x:Name="BtnLoadTheme" Content="Abrir Tema" Margin="3,0,0,4" Click="BtnLoadTheme_Click"/>
                                             <Button x:Name="BtnImportTr" Content="Importar .tr / .lzt" Margin="0,0,3,0" Click="BtnImportTr_Click"/>
                                             <Button x:Name="BtnExportTr" Content="Exportar .tr" Margin="3,0,0,0" Click="BtnExportTr_Click"/>
                                         </UniformGrid>

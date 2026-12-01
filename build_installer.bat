@@ -13,7 +13,23 @@ if errorlevel 1 (
 )
 
 set "PAYLOAD=publish\installer-payload"
+set "THIRDPARTY_DIR=thirdparty"
 set "ISCC="
+
+if not exist "%THIRDPARTY_DIR%\USBLCD.exe" (
+    echo [ERRO] USBLCD.exe nao foi encontrado em "%THIRDPARTY_DIR%".
+    echo Coloque USBLCD.exe na pasta "%THIRDPARTY_DIR%" antes de gerar o instalador.
+    exit /b 3
+)
+if not exist "%THIRDPARTY_DIR%\ffmpeg.exe" (
+    echo [ERRO] ffmpeg.exe nao foi encontrado em "%THIRDPARTY_DIR%".
+    echo Coloque uma build Windows x64 estatica do FFmpeg em "%THIRDPARTY_DIR%". Consulte THIRD-PARTY-NOTICES.md.
+    exit /b 3
+)
+if not exist "THIRD-PARTY-NOTICES.md" (
+    echo [ERRO] THIRD-PARTY-NOTICES.md nao foi encontrado na raiz do projeto.
+    exit /b 3
+)
 
 if exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 7\ISCC.exe"
 if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe"
@@ -45,6 +61,24 @@ dotnet publish "src\WatercoolerLcd.App\WatercoolerLcd.App.csproj" -c Release -r 
 if errorlevel 1 (
     echo.
     echo [ERRO] A publicacao do aplicativo falhou.
+    exit /b 1
+)
+
+echo.
+echo Incluindo auxiliares USBLCD e FFmpeg no pacote de instalacao...
+copy /y "%THIRDPARTY_DIR%\USBLCD.exe" "%PAYLOAD%\USBLCD.exe" >nul
+if errorlevel 1 (
+    echo [ERRO] Nao foi possivel incluir USBLCD.exe no payload.
+    exit /b 1
+)
+copy /y "%THIRDPARTY_DIR%\ffmpeg.exe" "%PAYLOAD%\ffmpeg.exe" >nul
+if errorlevel 1 (
+    echo [ERRO] Nao foi possivel incluir ffmpeg.exe no payload.
+    exit /b 1
+)
+copy /y "THIRD-PARTY-NOTICES.md" "%PAYLOAD%\THIRD-PARTY-NOTICES.md" >nul
+if errorlevel 1 (
+    echo [ERRO] Nao foi possivel incluir os avisos de terceiros no payload.
     exit /b 1
 )
 

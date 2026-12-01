@@ -26,7 +26,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
-CloseApplicationsFilter=Open-TRCC.exe
+CloseApplicationsFilter=Open-TRCC.exe,OpenTRCC.exe,USBLCD.exe,ffmpeg.exe
 
 [Languages]
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -34,7 +34,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "startupicon"; Description: "Iniciar Open-TRCC automaticamente com o Windows"; GroupDescription: "Opções de Inicialização:"; Flags: unchecked
+Name: "startupicon"; Description: "{cm:StartupTaskDesc}"; GroupDescription: "{cm:StartupGroupDesc}"; Flags: unchecked
 
 [Files]
 Source: "publish\installer-payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -53,10 +53,16 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "StopOpenTRCC"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM OpenTRCC.exe"; Flags: runhidden; RunOnceId: "StopLegacyOpenTRCC"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM USBLCD.exe"; Flags: runhidden; RunOnceId: "StopUsbLcdHelper"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM ffmpeg.exe"; Flags: runhidden; RunOnceId: "StopFfmpegHelper"
 
 [CustomMessages]
+brazilianportuguese.StartupTaskDesc=Iniciar Open-TRCC automaticamente com o Windows
+brazilianportuguese.StartupGroupDesc=Opcoes de Inicializacao:
 brazilianportuguese.RemoveUserDataPrompt=O Open-TRCC foi removido. Deseja apagar tambem os temas, preferencias e logs deste usuario? Se escolher Nao, os arquivos serao mantidos para uma futura reinstalacao.
 brazilianportuguese.RemoveUserDataFailed=Nao foi possivel remover todos os dados. Verifique as pastas %LOCALAPPDATA%\Open-TRCC e %LOCALAPPDATA%\OpenTRCC.
+english.StartupTaskDesc=Start Open-TRCC automatically with Windows
+english.StartupGroupDesc=Startup Options:
 english.RemoveUserDataPrompt=Open-TRCC was removed. Do you also want to delete this user's themes, preferences, and logs? Choose No to keep them for a future reinstall.
 english.RemoveUserDataFailed=Some user data could not be removed. Check %LOCALAPPDATA%\Open-TRCC and %LOCALAPPDATA%\OpenTRCC.
 
