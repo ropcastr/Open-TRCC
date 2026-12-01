@@ -14,7 +14,7 @@
   · <a href="https://github.com/ropcastr/Open-TRCC/issues">Report a problem</a>
 </p>
 
-![Open-TRCC Studio interface](assets/open-trcc-studio.png)
+![Open-TRCC Studio interface](assets/open-trcc.png)
 
 ---
 
