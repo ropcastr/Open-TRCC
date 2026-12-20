@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ropcastr/Open-TRCC/releases/latest">Download Open-TRCC 1.0</a>
+  <a href="https://github.com/ropcastr/Open-TRCC/releases/latest">Download Open-TRCC 1.1</a>
   · <a href="https://github.com/ropcastr/Open-TRCC/issues">Report a problem</a>
 </p>
 
@@ -24,14 +24,15 @@ Open-TRCC is an open-source Windows application for creating and managing layout
 
 ### Features
 
-- Arrange display elements by dragging them on the preview or editing their properties.
-- Add CPU/GPU temperatures and usage, memory, pump and fan data, graphs, clocks, and custom text.
-- Customize color, typography, size, rotation, position, background, and widget appearance.
-- Work with images, GIFs, videos, and Thermalright `.zt` animations.
-- Preview themes locally without a connected display.
-- Keep display and image rotations in saved themes.
-- Minimize to the system tray and optionally start with Windows.
-- Use the online gallery when available.
+- Arrange display elements by dragging them on the preview, using smart alignment guides (canvas center and widget-to-widget snapping), quick alignment buttons, `Ctrl+C`/`Ctrl+V`, `Alt+Scroll` rotation, or editing their properties in a contextual inspector.
+- Add CPU/GPU temperatures, wattage (`CPU W` / `GPU W`), clock, memory, pump and fan RPM, real-time graphs, clocks, and custom text — with manual sensor mapping for multi-GPU, pump, fan, and SSD selection.
+- Customize colors with a built-in dark HSV color picker featuring dominant-color extraction from the active background, theme color swatches, and preset thumbnails.
+- Work with images, GIFs, videos (including visual FFmpeg trim sliders), and Thermalright `.zt` animations.
+- Automatically switch themes by active game/application and optionally pulse a red thermal alert border when CPU/GPU temperatures cross your threshold.
+- Sleep the LCD automatically when the Windows session locks (`Win+L`) or when the monitor turns off for inactivity, and auto-reconnect after sleep or USB hot-plug.
+- Shield virtual LCD storage devices (`USBLCD USB PRC System`) from SMART polling, use shared-memory backpressure, and inspect detailed USB events via `usb_diagnostics.log`.
+- Single-instance protection, immediate background streaming when launched `--minimized`, and elevated Windows logon startup via Scheduled Task (no UAC prompt at boot).
+- Preview themes locally without a connected display and use the online gallery when available.
 
 The interface is available in English (United States) and Portuguese (Brazil). It follows the Windows display language on first launch and remembers the language selected in **Display & system**.
 
@@ -57,8 +58,8 @@ Do not force an unverified device profile or send speculative frames to unknown 
 
 ### Install on Windows
 
-1. Open the [latest release](https://github.com/ropcastr/Open-TRCC/releases/latest) and download `Open-TRCC-Setup-v1.0.0.exe`.
-2. Run the installer. It installs Open-TRCC for the current Windows user and does not require an administrator account.
+1. Open the [latest release](https://github.com/ropcastr/Open-TRCC/releases/latest) and download `Open-TRCC-Setup-v1.1.0.exe`.
+2. Run the installer. Open-TRCC requests administrator privileges so it can read direct CPU/motherboard sensors (`CPU °C`, `CPU W`, fan RPMs) and optionally register an elevated Windows logon Scheduled Task (no UAC prompt at boot).
 3. Choose whether to add a desktop shortcut or start Open-TRCC with Windows.
 4. Launch **Open-TRCC** from the Start menu.
 
@@ -119,14 +120,15 @@ O Open-TRCC é um aplicativo open source para Windows que permite criar e gerenc
 
 ### Recursos
 
-- Posicione elementos arrastando-os na prévia ou editando suas propriedades.
-- Adicione temperaturas e uso de CPU/GPU, memória, bomba e ventoinhas, gráficos, frequências e textos personalizados.
-- Personalize cores, tipografia, tamanho, rotação, posição, fundo e aparência dos elementos.
-- Use imagens, GIFs, vídeos e animações Thermalright `.zt`.
-- Edite temas em prévia local mesmo sem um display conectado.
-- Salve as rotações do display e da imagem nos temas.
-- Minimize o aplicativo para a bandeja e escolha se ele inicia com o Windows.
-- Acesse a galeria online quando disponível.
+- Posicione elementos arrastando-os na prévia com guias magnéticas de alinhamento (centro do display e entre elementos), botões de alinhamento rápido, `Ctrl+C`/`Ctrl+V`, `Alt+Scroll` para girar ou editando pelo inspetor contextual.
+- Adicione temperaturas e consumo (`CPU W` / `GPU W`), clock, memória, rotação de bomba e ventoinhas (`RPM`), gráficos ao vivo, relógio e texto livre — com mapeamento manual de GPU, bomba, fan da CPU e SSD.
+- Personalize cores com seletor visual escuro integrado (HSV + extração automática das cores dominantes do fundo), miniaturas reais nos temas prontos e notificações não-bloqueantes.
+- Use imagens, GIFs, vídeos (com barra de recorte visual FFmpeg) e animações Thermalright `.zt`.
+- Troque de tema automaticamente por jogo ou aplicativo ativo e habilite alerta térmico visual (borda vermelha pulsante ao atingir a temperatura limite).
+- Apague o display automaticamente ao bloquear o Windows (`Win+L`) ou quando o monitor desligar por inatividade, com reconexão automática após suspensão ou hot-plug USB.
+- Blindagem automática contra sondagem SMART/SCSI no disco virtual do LCD (`USBLCD USB PRC System`), controle de fluxo (*backpressure*) em memória compartilhada e log forense USB (`usb_diagnostics.log`).
+- Proteção de instância única, conexão imediata ao LCD ao iniciar `--minimized` na bandeja e inicialização com o Windows via Tarefa Agendada elevada (sem popup de UAC no boot).
+- Edite temas em prévia local mesmo sem um display conectado e acesse a galeria online quando disponível.
 
 A interface está disponível em português do Brasil e inglês dos Estados Unidos. Na primeira execução, ela segue o idioma do Windows e depois lembra o idioma escolhido em **Display e sistema**.
 
@@ -152,8 +154,8 @@ Não force um perfil não verificado nem envie quadros especulativos a dispositi
 
 ### Instalação no Windows
 
-1. Acesse a [release mais recente](https://github.com/ropcastr/Open-TRCC/releases/latest) e baixe `Open-TRCC-Setup-v1.0.0.exe`.
-2. Execute o instalador. O Open-TRCC é instalado para o usuário atual e não exige uma conta de administrador.
+1. Acesse a [release mais recente](https://github.com/ropcastr/Open-TRCC/releases/latest) e baixe `Open-TRCC-Setup-v1.1.0.exe`.
+2. Execute o instalador. O Open-TRCC utiliza permissão de administrador para ler diretamente os sensores da CPU e placa-mãe (`CPU °C`, `CPU W`, `RPM`) e, se desejar, registrar a Tarefa Agendada de inicialização com o Windows sem popup de UAC no boot.
 3. Escolha se deseja criar um atalho na área de trabalho e se quer iniciar o Open-TRCC com o Windows.
 4. Abra o **Open-TRCC** pelo menu Iniciar.
 
