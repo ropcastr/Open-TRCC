@@ -60,10 +60,27 @@ public class LcdRenderer : IDisposable
     public string? SelectedWidgetId { get; set; }
     public bool ShowEditorGrid { get; set; }
     public bool IsCalibrationMode { get; set; }
+    public bool ThermalAlertEnabled { get; set; }
+    public float ThermalAlertCpuThreshold { get; set; } = 85f;
+    public float ThermalAlertGpuThreshold { get; set; } = 85f;
     public float? SnapGuideVerticalCanvasX { get; set; }
     public float? SnapGuideHorizontalCanvasY { get; set; }
     public object RenderLock => _renderLock;
     public int LoadedFrameCount => _cachedFrames?.Count ?? (_staticBackgroundBitmap != null ? 1 : 0);
+
+    private static readonly SKSamplingOptions LinearSampling = new(SKFilterMode.Linear, SKMipmapMode.None);
+
+    private static void DrawBitmapRect(SKCanvas canvas, SKBitmap bitmap, SKRect dest, SKPaint? paint = null)
+    {
+        using var img = SKImage.FromBitmap(bitmap);
+        canvas.DrawImage(img, dest, LinearSampling, paint);
+    }
+
+    private static void DrawBitmapAt(SKCanvas canvas, SKBitmap bitmap, float x, float y, SKPaint? paint = null)
+    {
+        using var img = SKImage.FromBitmap(bitmap);
+        canvas.DrawImage(img, x, y, LinearSampling, paint);
+    }
 
     public LcdRenderer(ThemeConfig? theme = null)
     {
@@ -369,7 +386,7 @@ public class LcdRenderer : IDisposable
                         using (var c = new SKCanvas(resized))
                         {
                             c.Clear(SKColors.Transparent);
-                            c.DrawBitmap(original, new SKRect(0, 0, targetW, targetH));
+                            DrawBitmapRect(c, original, new SKRect(0, 0, targetW, targetH));
                         }
                         newStatic = resized;
                     }
@@ -530,7 +547,146 @@ public class LcdRenderer : IDisposable
             offsetYPercent);
 
         using var paint = new SKPaint { IsAntialias = true };
-        canvas.DrawBitmap(bitmap, destRect, paint);
+        DrawBitmapRect(canvas, bitmap, destRect, paint);
+    }
+
+    private static readonly Regex VideoDurationRegex = new(
+        @"Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    public static float? ParseFfmpegDurationSeconds(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return null;
+        var m = VideoDurationRegex.Match(stderr);
+        if (!m.Success) return null;
+        if (int.TryParse(m.Groups[1].Value, out int hh) &&
+            int.TryParse(m.Groups[2].Value, out int mm) &&
+            float.TryParse(m.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float ss))
+        {
+            float total = hh * 3600f + mm * 60f + ss;
+            return total > 0.1f ? total : null;
+        }
+        return null;
+    }
+
+    public static float? ProbeVideoDurationSecondsWithFFmpeg(string ffmpegPath, string mediaPath)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpegPath,
+                Arguments = $"-hide_banner -i \"{mediaPath}\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = false,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc == null) return null;
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(2000))
+            {
+                try { proc.Kill(); } catch { }
+                return null;
+            }
+            string stderr = stderrTask.Wait(500) ? stderrTask.Result : string.Empty;
+            return ParseFfmpegDurationSeconds(stderr);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public List<string> ExtractDominantBackgroundColors(int maxColors = 5)
+    {
+        lock (_renderLock)
+        {
+            SKBitmap? source = (_cachedFrames != null && _cachedFrames.Count > 0)
+                ? _cachedFrames[_currentFrameIndex % _cachedFrames.Count]
+                : (_staticBackgroundBitmap ?? _canvasBitmap);
+            return ExtractDominantColorsFromBitmap(source, maxColors);
+        }
+    }
+
+    public static List<string> ExtractDominantColorsFromBitmap(SKBitmap? bitmap, int maxColors = 5)
+    {
+        var result = new List<string>();
+        if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0 || maxColors <= 0)
+        {
+            return result;
+        }
+
+        const int sampleSize = 32;
+        using var small = new SKBitmap(sampleSize, sampleSize, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using (var c = new SKCanvas(small))
+        {
+            DrawBitmapRect(c, bitmap, new SKRect(0, 0, sampleSize, sampleSize));
+        }
+
+        var buckets = new Dictionary<int, (long Count, long SumR, long SumG, long SumB, float ScoreSum)>();
+        for (int y = 0; y < sampleSize; y++)
+        {
+            for (int x = 0; x < sampleSize; x++)
+            {
+                SKColor col = small.GetPixel(x, y);
+                if (col.Alpha < 128) continue;
+
+                int qr = col.Red / 24;
+                int qg = col.Green / 24;
+                int qb = col.Blue / 24;
+                int key = (qr << 10) | (qg << 5) | qb;
+
+                byte maxC = Math.Max(col.Red, Math.Max(col.Green, col.Blue));
+                byte minC = Math.Min(col.Red, Math.Min(col.Green, col.Blue));
+                float sat = maxC > 0 ? (maxC - minC) / (float)maxC : 0f;
+                float lum = (0.2126f * col.Red + 0.7152f * col.Green + 0.0722f * col.Blue) / 255f;
+                // Valoriza cores vibrantes e legíveis (evita preto absoluto/branco estourado)
+                float lumBonus = (lum > 0.12f && lum < 0.92f) ? 1.0f : 0.25f;
+                float weight = (0.4f + sat * 2.2f) * lumBonus;
+
+                if (buckets.TryGetValue(key, out var cur))
+                {
+                    buckets[key] = (cur.Count + 1, cur.SumR + col.Red, cur.SumG + col.Green, cur.SumB + col.Blue, cur.ScoreSum + weight);
+                }
+                else
+                {
+                    buckets[key] = (1, col.Red, col.Green, col.Blue, weight);
+                }
+            }
+        }
+
+        var ordered = new List<(byte R, byte G, byte B, float Score)>(buckets.Count);
+        foreach (var b in buckets.Values)
+        {
+            ordered.Add(((byte)(b.SumR / b.Count), (byte)(b.SumG / b.Count), (byte)(b.SumB / b.Count), b.ScoreSum));
+        }
+        ordered.Sort((a, b) => b.Score.CompareTo(a.Score));
+
+        var selectedRgb = new List<(byte R, byte G, byte B)>();
+        foreach (var item in ordered)
+        {
+            bool tooClose = false;
+            foreach (var prev in selectedRgb)
+            {
+                int dr = item.R - prev.R;
+                int dg = item.G - prev.G;
+                int db = item.B - prev.B;
+                if (dr * dr + dg * dg + db * db < 1800)
+                {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (tooClose) continue;
+
+            selectedRgb.Add((item.R, item.G, item.B));
+            result.Add($"#{item.R:X2}{item.G:X2}{item.B:X2}");
+            if (result.Count >= maxColors) break;
+        }
+        return result;
     }
 
     public static string? FindFfmpegPath()
@@ -712,7 +868,7 @@ public class LcdRenderer : IDisposable
                 using (var c = new SKCanvas(targetBmp))
                 {
                     c.Clear(SKColors.Transparent);
-                    c.DrawBitmap(rawBmp, new SKRect(0, 0, targetW, targetH));
+                    DrawBitmapRect(c, rawBmp, new SKRect(0, 0, targetW, targetH));
                 }
                 list.Add(targetBmp);
             }
@@ -824,7 +980,7 @@ public class LcdRenderer : IDisposable
                             CurrentTheme.MaskOffsetY,
                             CurrentTheme.MaskOffsetX + CanvasWidth,
                             CurrentTheme.MaskOffsetY + CanvasHeight);
-                        _canvas.DrawBitmap(_maskBitmap, maskDest, maskPaint);
+                        DrawBitmapRect(_canvas, _maskBitmap, maskDest, maskPaint);
                     }
                     else if (CurrentTheme.HudMask != HudMaskPreset.None)
                     {
@@ -847,6 +1003,22 @@ public class LcdRenderer : IDisposable
             if (CurrentTheme.BezelMode > 0)
             {
                 DrawBezelOverlay(_canvas, CurrentTheme.BezelMode, accentCol);
+            }
+
+            if (ThermalAlertEnabled &&
+                (metrics.CpuTemperature >= ThermalAlertCpuThreshold ||
+                 metrics.GpuTemperature >= ThermalAlertGpuThreshold))
+            {
+                float pulse = 0.5f + 0.5f * MathF.Sin(_tickCounter * 0.25f);
+                byte alertAlpha = (byte)(95 + pulse * 145);
+                using var alertPaint = new SKPaint
+                {
+                    Color = new SKColor(239, 68, 68, alertAlpha),
+                    Style = SKPaintStyle.Stroke,
+                    StrokeWidth = 4f,
+                    IsAntialias = true
+                };
+                _canvas.DrawRect(2f, 2f, CanvasWidth - 4f, CanvasHeight - 4f, alertPaint);
             }
 
             int brightness = Math.Clamp(CurrentTheme.Brightness, 0, 100);
@@ -883,7 +1055,7 @@ public class LcdRenderer : IDisposable
                     _previewCanvas.RotateDegrees(imageAngleDeg);
                 }
                 _previewCanvas.Translate(-CanvasWidth / 2f, -CanvasHeight / 2f);
-                _previewCanvas.DrawBitmap(_canvasBitmap, 0, 0, bitmapSamplingPaint);
+                DrawBitmapAt(_previewCanvas, _canvasBitmap, 0, 0, bitmapSamplingPaint);
                 if (ShowEditorGrid)
                 {
                     DrawEditorGridOverlay(_previewCanvas);
@@ -932,7 +1104,7 @@ public class LcdRenderer : IDisposable
                 _physicalCanvas.RotateDegrees(wireAngleDeg);
             }
             _physicalCanvas.Translate(-CanvasWidth / 2f, -CanvasHeight / 2f);
-            _physicalCanvas.DrawBitmap(_canvasBitmap, 0, 0, bitmapSamplingPaint);
+            DrawBitmapAt(_physicalCanvas, _canvasBitmap, 0, 0, bitmapSamplingPaint);
             _physicalCanvas.Restore();
             _physicalCanvas.Flush();
 
@@ -1223,7 +1395,7 @@ public class LcdRenderer : IDisposable
                 IsAntialias = true
             };
             float tw = barFont.MeasureText(refLabels[i]);
-            canvas.DrawText(refLabels[i], rect.MidX - tw / 2f, rect.MidY + barFont.Size * 0.36f, barFont, lblPaint);
+            canvas.DrawText(refLabels[i], rect.MidX - tw / 2f, rect.MidY + barFont.Size * 0.36f, SKTextAlign.Left, barFont, lblPaint);
         }
 
         // Indicador de orientação (TOPO 0°) e telemetria do perfil ativo
@@ -1234,13 +1406,13 @@ public class LcdRenderer : IDisposable
         using var mutedPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
 
         string topText = "▲ TOPO 0° • CALIBRAÇÃO";
-        canvas.DrawText(topText, (w - subFont.MeasureText(topText)) / 2f, MathF.Max(18f, 22f * scale), subFont, cyanPaint);
+        canvas.DrawText(topText, (w - subFont.MeasureText(topText)) / 2f, MathF.Max(18f, 22f * scale), SKTextAlign.Left, subFont, cyanPaint);
 
         string resText = $"{CanvasWidth} × {CanvasHeight}  •  Img {CurrentTheme.GetEffectiveImageRotationDegrees():0}°";
-        canvas.DrawText(resText, (w - titleFont.MeasureText(resText)) / 2f, h * 0.42f, titleFont, whitePaint);
+        canvas.DrawText(resText, (w - titleFont.MeasureText(resText)) / 2f, h * 0.42f, SKTextAlign.Left, titleFont, whitePaint);
 
         string profText = $"{_deviceProfile.DisplayName} ({(CurrentTheme.IsBigEndianRgb565 ? "BE" : "LE")})";
-        canvas.DrawText(profText, (w - subFont.MeasureText(profText)) / 2f, h * 0.53f, subFont, mutedPaint);
+        canvas.DrawText(profText, (w - subFont.MeasureText(profText)) / 2f, h * 0.53f, SKTextAlign.Left, subFont, mutedPaint);
     }
 
     private static void DrawCornerMarker(SKCanvas canvas, float x, float y, float dx, float dy, SKColor color)
@@ -1684,17 +1856,18 @@ public class LcdRenderer : IDisposable
         }
         else if (bezelMode == 2)
         {
-            using var path = new SKPath();
+            using var builder = new SKPathBuilder();
             int c = 12;
-            path.MoveTo(c, 1);
-            path.LineTo(CanvasWidth - c, 1);
-            path.LineTo(CanvasWidth - 1, c);
-            path.LineTo(CanvasWidth - 1, CanvasHeight - c);
-            path.LineTo(CanvasWidth - c, CanvasHeight - 1);
-            path.LineTo(c, CanvasHeight - 1);
-            path.LineTo(1, CanvasHeight - c);
-            path.LineTo(1, c);
-            path.Close();
+            builder.MoveTo(c, 1);
+            builder.LineTo(CanvasWidth - c, 1);
+            builder.LineTo(CanvasWidth - 1, c);
+            builder.LineTo(CanvasWidth - 1, CanvasHeight - c);
+            builder.LineTo(CanvasWidth - c, CanvasHeight - 1);
+            builder.LineTo(c, CanvasHeight - 1);
+            builder.LineTo(1, CanvasHeight - c);
+            builder.LineTo(1, c);
+            builder.Close();
+            using var path = builder.Detach();
             canvas.DrawPath(path, borderPaint);
         }
     }
@@ -1932,8 +2105,9 @@ public class LcdRenderer : IDisposable
             IsAntialias = true
         })
         {
-            using var path = new SKPath();
-            path.ArcTo(rect, 145f, 250f, false);
+            using var builder = new SKPathBuilder();
+            builder.ArcTo(rect, 145f, 250f, false);
+            using var path = builder.Detach();
             canvas.DrawPath(path, trackPaint);
         }
 
@@ -1950,8 +2124,9 @@ public class LcdRenderer : IDisposable
                 Color = color,
                 IsAntialias = true
             };
-            using var progressPath = new SKPath();
-            progressPath.ArcTo(rect, 145f, sweepAngle, false);
+            using var builder = new SKPathBuilder();
+            builder.ArcTo(rect, 145f, sweepAngle, false);
+            using var progressPath = builder.Detach();
             canvas.DrawPath(progressPath, progressPaint);
         }
 
@@ -1965,9 +2140,9 @@ public class LcdRenderer : IDisposable
             if (widget.ShowShadow)
             {
                 using var sh = new SKPaint { Color = new SKColor(0, 0, 0, 165), IsAntialias = true };
-                canvas.DrawText(displayText, -w / 2f + 1.2f, valFontSize * 0.25f + 1.2f, font, sh);
+                canvas.DrawText(displayText, -w / 2f + 1.2f, valFontSize * 0.25f + 1.2f, SKTextAlign.Left, font, sh);
             }
-            canvas.DrawText(displayText, -w / 2f, valFontSize * 0.25f, font, paint);
+            canvas.DrawText(displayText, -w / 2f, valFontSize * 0.25f, SKTextAlign.Left, font, paint);
         }
 
         // Rótulo abaixo
@@ -1976,7 +2151,7 @@ public class LcdRenderer : IDisposable
             using var lblFont = new SKFont(tf, Math.Max(8f, valFontSize * 0.62f));
             using var lblPaint = new SKPaint { Color = color, IsAntialias = true };
             float w = lblFont.MeasureText(widget.Label);
-            canvas.DrawText(widget.Label, -w / 2f, r * 0.55f, lblFont, lblPaint);
+            canvas.DrawText(widget.Label, -w / 2f, r * 0.55f, SKTextAlign.Left, lblFont, lblPaint);
         }
     }
 
@@ -2004,8 +2179,9 @@ public class LcdRenderer : IDisposable
             IsAntialias = true
         })
         {
-            using var p = new SKPath();
-            p.ArcTo(innerRect, 145f, 250f, false);
+            using var builder = new SKPathBuilder();
+            builder.ArcTo(innerRect, 145f, 250f, false);
+            using var p = builder.Detach();
             canvas.DrawPath(p, innerTrack);
         }
 
@@ -2020,8 +2196,9 @@ public class LcdRenderer : IDisposable
                 Color = secCol,
                 IsAntialias = true
             };
-            using var p = new SKPath();
-            p.ArcTo(innerRect, 145f, secPercent * 250f, false);
+            using var builder = new SKPathBuilder();
+            builder.ArcTo(innerRect, 145f, secPercent * 250f, false);
+            using var p = builder.Detach();
             canvas.DrawPath(p, innerProg);
         }
 
@@ -2031,7 +2208,7 @@ public class LcdRenderer : IDisposable
         using var subFont = new SKFont(tf, 8.5f);
         using var subPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
         float sw = subFont.MeasureText(loadSubText);
-        canvas.DrawText(loadSubText, -sw / 2f, rOuter * 0.85f, subFont, subPaint);
+        canvas.DrawText(loadSubText, -sw / 2f, rOuter * 0.85f, SKTextAlign.Left, subFont, subPaint);
     }
 
     private void DrawBarMeter(
@@ -2083,10 +2260,10 @@ public class LcdRenderer : IDisposable
         if (widget.ShowShadow)
         {
             using var sh = new SKPaint { Color = new SKColor(0, 0, 0, 165), IsAntialias = true };
-            canvas.DrawText(fullText, -textW / 2f + 1f, font.Size * 0.35f + 1f, font, sh);
+            canvas.DrawText(fullText, -textW / 2f + 1f, font.Size * 0.35f + 1f, SKTextAlign.Left, font, sh);
         }
         using var textPaint = new SKPaint { Color = SKColors.White, IsAntialias = true };
-        canvas.DrawText(fullText, -textW / 2f, font.Size * 0.35f, font, textPaint);
+        canvas.DrawText(fullText, -textW / 2f, font.Size * 0.35f, SKTextAlign.Left, font, textPaint);
     }
 
     private void DrawMiniSparkline(
@@ -2121,8 +2298,8 @@ public class LcdRenderer : IDisposable
         // Curva de histórico
         if (_metricHistory.TryGetValue(widget.Metric, out var points) && points.Count > 1)
         {
-            using var linePath = new SKPath();
-            using var areaPath = new SKPath();
+            using var lineBuilder = new SKPathBuilder();
+            using var areaBuilder = new SKPathBuilder();
             float plotLeft = rect.Left + 4f;
             float plotRight = rect.Right - 4f;
             float plotTop = rect.Top + 18f;
@@ -2137,18 +2314,21 @@ public class LcdRenderer : IDisposable
                 float py = plotBottom - norm * plotH;
                 if (i == 0)
                 {
-                    linePath.MoveTo(px, py);
-                    areaPath.MoveTo(px, plotBottom);
-                    areaPath.LineTo(px, py);
+                    lineBuilder.MoveTo(px, py);
+                    areaBuilder.MoveTo(px, plotBottom);
+                    areaBuilder.LineTo(px, py);
                 }
                 else
                 {
-                    linePath.LineTo(px, py);
-                    areaPath.LineTo(px, py);
+                    lineBuilder.LineTo(px, py);
+                    areaBuilder.LineTo(px, py);
                 }
             }
-            areaPath.LineTo(plotRight, plotBottom);
-            areaPath.Close();
+            areaBuilder.LineTo(plotRight, plotBottom);
+            areaBuilder.Close();
+
+            using var linePath = lineBuilder.Detach();
+            using var areaPath = areaBuilder.Detach();
 
             using var areaPaint = new SKPaint
             {
@@ -2177,15 +2357,15 @@ public class LcdRenderer : IDisposable
 
         if (!string.IsNullOrEmpty(widget.Label))
         {
-            canvas.DrawText(widget.Label, rect.Left + 6f, rect.Top + 13f, lblFont, lblPaint);
+            canvas.DrawText(widget.Label, rect.Left + 6f, rect.Top + 13f, SKTextAlign.Left, lblFont, lblPaint);
         }
         float vw = valFont.MeasureText(displayText);
         if (widget.ShowShadow)
         {
             using var sh = new SKPaint { Color = new SKColor(0, 0, 0, 165), IsAntialias = true };
-            canvas.DrawText(displayText, rect.Right - vw - 5f, rect.Top + 15f, valFont, sh);
+            canvas.DrawText(displayText, rect.Right - vw - 5f, rect.Top + 15f, SKTextAlign.Left, valFont, sh);
         }
-        canvas.DrawText(displayText, rect.Right - vw - 6f, rect.Top + 14f, valFont, valPaint);
+        canvas.DrawText(displayText, rect.Right - vw - 6f, rect.Top + 14f, SKTextAlign.Left, valFont, valPaint);
     }
 
     private void DrawDigitalCard(
@@ -2232,13 +2412,13 @@ public class LcdRenderer : IDisposable
             using var lblFont = new SKFont(tf, 8.5f);
             using var lblPaint = new SKPaint { Color = color, IsAntialias = true };
             float lw = lblFont.MeasureText(widget.Label);
-            canvas.DrawText(widget.Label, -lw / 2f, rect.Top + 11f, lblFont, lblPaint);
+            canvas.DrawText(widget.Label, -lw / 2f, rect.Top + 11f, SKTextAlign.Left, lblFont, lblPaint);
 
             float valSize = widget.FontSize > 0 ? widget.FontSize : 14f;
             using var valFont = new SKFont(tf, valSize);
             using var valPaint = new SKPaint { Color = SKColors.White, IsAntialias = true };
             float vw = valFont.MeasureText(displayText);
-            canvas.DrawText(displayText, -vw / 2f, rect.Bottom - 6f, valFont, valPaint);
+            canvas.DrawText(displayText, -vw / 2f, rect.Bottom - 6f, SKTextAlign.Left, valFont, valPaint);
         }
         else
         {
@@ -2246,7 +2426,7 @@ public class LcdRenderer : IDisposable
             using var valFont = new SKFont(tf, valSize);
             using var valPaint = new SKPaint { Color = SKColors.White, IsAntialias = true };
             float vw = valFont.MeasureText(displayText);
-            canvas.DrawText(displayText, -vw / 2f, valSize * 0.35f, valFont, valPaint);
+            canvas.DrawText(displayText, -vw / 2f, valSize * 0.35f, SKTextAlign.Left, valFont, valPaint);
         }
     }
 
@@ -2266,11 +2446,11 @@ public class LcdRenderer : IDisposable
         if (widget.ShowShadow)
         {
             using var shadowPaint = new SKPaint { Color = new SKColor(0, 0, 0, 185), IsAntialias = true };
-            canvas.DrawText(fullText, -textW / 2f + 1.5f, fontSize * 0.35f + 1.5f, font, shadowPaint);
+            canvas.DrawText(fullText, -textW / 2f + 1.5f, fontSize * 0.35f + 1.5f, SKTextAlign.Left, font, shadowPaint);
         }
 
         using var textPaint = new SKPaint { Color = color, IsAntialias = true };
-        canvas.DrawText(fullText, -textW / 2f, fontSize * 0.35f, font, textPaint);
+        canvas.DrawText(fullText, -textW / 2f, fontSize * 0.35f, SKTextAlign.Left, font, textPaint);
     }
 
     #endregion

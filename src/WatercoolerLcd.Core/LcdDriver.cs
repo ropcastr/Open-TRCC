@@ -316,6 +316,15 @@ public class LcdDriver : IDisposable
                     break;
                 }
             }
+            UsbDiagnosticLogger.Log(
+                "DRIVER",
+                $"Start() SharedMem concluido: PID={_driverProcess?.Id.ToString() ?? "null"}, Handshake={IsHandshakeVerified}, Model=0x{DetectedModelCode:X2}, Profile={DetectedProfile?.DisplayName ?? "none"}");
+        }
+        else
+        {
+            UsbDiagnosticLogger.Log(
+                "DRIVER",
+                $"Start() concluido: Mode={Mode}, IsRunning={IsRunning}, Handshake={IsHandshakeVerified}, Model=0x{DetectedModelCode:X2}");
         }
     }
 
@@ -356,13 +365,15 @@ public class LcdDriver : IDisposable
         _mmfRGB = MemoryMappedFile.CreateOrOpen("shareMemory_ImageRGB", 34560000L);
         _viewAccessor = _mmf.CreateViewAccessor(0, MemorySizeBytes);
 
-        // Inicializa o cabeçalho do Slot 0 sem sobrescrever os offsets de handshake (153598..153599)
+        // Inicializa o cabeçalho do Slot 0 e limpa os bytes de handshake antigos (153598..153599)
         byte[] header = new byte[16];
         header[0] = 0;  // Mode 0: Single frame streaming
         header[1] = 1;  // 1 frame
         header[2] = 0;  // Ready flag = 0 initially
         header[3] = 30; // 30ms frame interval
         _viewAccessor.WriteArray(0, header, 0, header.Length);
+        _viewAccessor.Write(HandshakeMagicOffset, (byte)0);
+        _viewAccessor.Write(HandshakeModelOffset, (byte)0);
         _viewAccessor.Flush();
 
         if (File.Exists(_driverExecutablePath))
@@ -463,10 +474,15 @@ public class LcdDriver : IDisposable
             byte model = _viewAccessor.ReadByte(HandshakeModelOffset);
             if (magic == 0xDC)
             {
+                bool wasVerified = IsHandshakeVerified;
                 IsHandshakeVerified = true;
                 DetectedModelCode = model;
                 LcdDeviceCatalog.TryGetSpiProfile(model, out var profile);
                 DetectedProfile = profile;
+                if (!wasVerified)
+                {
+                    UsbDiagnosticLogger.Log("DRIVER", $"Handshake verificado: magic=0xDC, model=0x{model:X2}, profile={profile?.DisplayName ?? "unknown"}");
+                }
             }
         }
         catch { }
@@ -523,7 +539,9 @@ public class LcdDriver : IDisposable
                 Interlocked.Increment(ref _spiScsiDroppedFrames);
                 if (++_consecutiveScsiFailures >= 5)
                 {
+                    int win32Err = Marshal.GetLastWin32Error();
                     _lastSpiScsiError = "Falha de comunicação SCSI; reconexão necessária.";
+                    UsbDiagnosticLogger.Log("DRIVER", $"DirectScsi falhou 5x seguidas (Win32Error={win32Err}); fechando handle {_scsiDriveLetter}.");
                     try { _scsiHandle.Dispose(); } catch { }
                     _scsiHandle = null;
                     IsHandshakeVerified = false;
@@ -536,16 +554,17 @@ public class LcdDriver : IDisposable
                 throw new InvalidOperationException("Driver is not running. Call Start() first.");
             }
 
+            long sent = Interlocked.Read(ref _spiScsiFramesSent);
             if (_driverProcess is { HasExited: true } && !IsUsbLcdProcessRunning())
             {
                 _isSharedMemStalled = true;
                 _lastSpiScsiError = "O processo auxiliar USBLCD.exe foi encerrado inesperadamente.";
                 IsHandshakeVerified = false;
+                UsbDiagnosticLogger.Log("DRIVER", $"USBLCD.exe encerrou inesperadamente (ExitCode={_driverProcess.ExitCode}, FramesSent={sent}).");
                 return;
             }
 
             // Verifica periodicamente os bytes de handshake gravados pelo USBLCD.exe em 0x257FE..0x257FF
-            long sent = Interlocked.Read(ref _spiScsiFramesSent);
             if (!IsHandshakeVerified || sent % 60 == 0)
             {
                 RefreshHandshakeStatus();
@@ -565,18 +584,33 @@ public class LcdDriver : IDisposable
 
             if (!readyCleared)
             {
+                Interlocked.Increment(ref _spiScsiDroppedFrames);
                 _consecutiveSharedMemBusyFrames++;
+                if (_consecutiveSharedMemBusyFrames == 15 || _consecutiveSharedMemBusyFrames == 45)
+                {
+                    UsbDiagnosticLogger.Log(
+                        "DRIVER",
+                        $"esi[2] ocupado por {_consecutiveSharedMemBusyFrames} frames seguidos (FramesSent={sent}, USBLCDAlive={(_driverProcess != null && !_driverProcess.HasExited)}).");
+                }
                 int stallLimit = IsHandshakeVerified ? 90 : 180;
                 if (_consecutiveSharedMemBusyFrames >= stallLimit)
                 {
                     _isSharedMemStalled = true;
                     _lastSpiScsiError = "Dispositivo USB desconectado ou ponte SPI sem resposta.";
                     IsHandshakeVerified = false;
-                    return;
+                    UsbDiagnosticLogger.Log(
+                        "DRIVER",
+                        $"STALL detectado apos {_consecutiveSharedMemBusyFrames} frames sem resposta (FramesSent={sent}, USBLCDAlive={(_driverProcess != null && !_driverProcess.HasExited)}).");
                 }
+                // Backpressure real: não sobrescreve Slot 1 nem regrava _syncFlag enquanto USBLCD.exe ainda está enviando
+                return;
             }
             else
             {
+                if (_consecutiveSharedMemBusyFrames >= 15)
+                {
+                    UsbDiagnosticLogger.Log("DRIVER", $"esi[2] recuperou apos {_consecutiveSharedMemBusyFrames} frames ocupados.");
+                }
                 _consecutiveSharedMemBusyFrames = 0;
                 _isSharedMemStalled = false;
             }

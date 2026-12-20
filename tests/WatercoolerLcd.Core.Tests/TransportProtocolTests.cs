@@ -419,4 +419,63 @@ public sealed class TransportProtocolTests
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void ParseFfmpegDurationSeconds_ExtractsDurationFromStderr()
+    {
+        string stderr = "  Duration: 00:01:23.50, start: 0.000000, bitrate: 4123 kb/s";
+        float? duration = LcdRenderer.ParseFfmpegDurationSeconds(stderr);
+        Assert.NotNull(duration);
+        Assert.Equal(83.5f, duration!.Value, 2);
+
+        Assert.Null(LcdRenderer.ParseFfmpegDurationSeconds("no duration here"));
+    }
+
+    [Fact]
+    public void ExtractDominantColorsFromBitmap_ReturnsDistinctHexColors()
+    {
+        using var bmp = new SkiaSharp.SKBitmap(64, 64, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul);
+        using (var canvas = new SkiaSharp.SKCanvas(bmp))
+        {
+            canvas.Clear(new SkiaSharp.SKColor(0, 220, 255));
+            using var paint = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(255, 45, 145) };
+            canvas.DrawRect(0, 0, 32, 64, paint);
+        }
+
+        var colors = LcdRenderer.ExtractDominantColorsFromBitmap(bmp, 4);
+        Assert.True(colors.Count >= 2);
+        Assert.All(colors, c => Assert.StartsWith("#", c));
+    }
+
+    [Fact]
+    public void SensorSelectionPreferences_DefaultsToAutomaticNulls()
+    {
+        var prefs = new SensorSelectionPreferences();
+        Assert.Null(prefs.PreferredGpuId);
+        Assert.Null(prefs.PreferredPumpFanId);
+        Assert.Null(prefs.PreferredCpuFanId);
+        Assert.Null(prefs.PreferredDiskId);
+    }
+
+    [Fact]
+    public void ThermalAlert_DrawsRedPulseWithoutThrowing()
+    {
+        using var renderer = new LcdRenderer(ThemeConfig.CreateUniversalDashboard())
+        {
+            ThermalAlertEnabled = true,
+            ThermalAlertCpuThreshold = 80f,
+            ThermalAlertGpuThreshold = 80f
+        };
+
+        byte[] frame = renderer.RenderFrame(new HardwareMetrics { CpuTemperature = 90f }, includePreview: false);
+        Assert.Equal(320 * 240 * 2, frame.Length);
+    }
+
+    [Fact]
+    public void TelemetryMonitor_IdentifiesVirtualLcdStorageDevicesForExclusion()
+    {
+        Assert.True(TelemetryMonitor.IsVirtualLcdStorage("USBLCD USB PRC System", "/hdd/2"));
+        Assert.True(TelemetryMonitor.IsVirtualLcdStorage("Xsail USB PRC System", "/scsi/0"));
+        Assert.False(TelemetryMonitor.IsVirtualLcdStorage("Samsung SSD 990 PRO 2TB", "/nvme/0"));
+    }
 }

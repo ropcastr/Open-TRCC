@@ -109,7 +109,8 @@ public static class TrccBinaryFormats
                         using (var c = new SKCanvas(resized))
                         {
                             c.Clear(SKColors.Black);
-                            c.DrawBitmap(decoded, new SKRect(0, 0, targetWidth, targetHeight));
+                            using var img = SKImage.FromBitmap(decoded);
+                            c.DrawImage(img, new SKRect(0, 0, targetWidth, targetHeight), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
                         }
                         frames.Add(resized);
                     }

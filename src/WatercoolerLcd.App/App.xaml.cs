@@ -11,7 +11,7 @@ namespace WatercoolerLcd.App;
 public partial class App : System.Windows.Application
 {
     private static readonly string LogFile = ResolveWritableLogPath();
-    private const string InstanceMutexName = "Local\\OpenTRCC_SingleInstance_9F82C10E";
+    private const string InstanceMutexName = "Local\\OpenTRCC-9F82C10E-6F3C-4E7B-8A4D-3D19EF4A7B82";
     private const string ActivateEventName = "Local\\OpenTRCC_ActivateWindow_9F82C10E";
     private static Mutex? _instanceMutex;
     private static EventWaitHandle? _activateEvent;

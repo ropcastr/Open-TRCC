@@ -11,7 +11,22 @@ using System.Text.Json;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("WatercoolerLcd.Core.Tests")]
+
 namespace WatercoolerLcd.Telemetry;
+
+public sealed record SensorOption(string Id, string Label);
+
+public sealed record SensorCatalogSnapshot(
+    IReadOnlyList<SensorOption> Gpus,
+    IReadOnlyList<SensorOption> Fans,
+    IReadOnlyList<SensorOption> Disks);
+
+public sealed record SensorSelectionPreferences(
+    string? PreferredGpuId = null,
+    string? PreferredPumpFanId = null,
+    string? PreferredCpuFanId = null,
+    string? PreferredDiskId = null);
 
 public class TelemetryMonitor : IDisposable
 {
@@ -37,10 +52,24 @@ public class TelemetryMonitor : IDisposable
     private MemoryMappedFile? _sysInfoMmf;
     private byte[]? _sysInfoScratchBuffer;
     private long _nextSysInfoProbeTickMs;
+    private readonly object _catalogSync = new();
+    private SensorCatalogSnapshot _sensorCatalog = new(
+        Array.Empty<SensorOption>(),
+        Array.Empty<SensorOption>(),
+        Array.Empty<SensorOption>());
 
     public HardwareMetrics CurrentMetrics => _latestMetrics;
     public bool RequiresElevationForThermalSensors { get; private set; }
+    public SensorSelectionPreferences SelectionPreferences { get; set; } = new();
     public event Action<HardwareMetrics>? MetricsUpdated;
+
+    public SensorCatalogSnapshot GetSensorCatalog()
+    {
+        lock (_catalogSync)
+        {
+            return _sensorCatalog;
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FILETIME
@@ -232,6 +261,7 @@ public class TelemetryMonitor : IDisposable
 
     private sealed class GpuSample
     {
+        public string Id = "";
         public HardwareType Type;
         public string Name = "";
         public float Temp;
@@ -280,7 +310,9 @@ public class TelemetryMonitor : IDisposable
             _computer.Accept(new UpdateVisitor());
 
             var gpuSamples = new List<GpuSample>();
-            var boardFans = new List<(string Name, float Rpm)>();
+            var boardFans = new List<(string Id, string Name, float Rpm)>();
+            var diskSamples = new List<(string Id, string Name, float Temp, float Usage, float ReadMb, float WriteMb)>();
+            var prefs = SelectionPreferences ?? new SensorSelectionPreferences();
 
             foreach (var hardware in _computer.Hardware)
             {
@@ -327,7 +359,7 @@ public class TelemetryMonitor : IDisposable
                          hardware.HardwareType == HardwareType.GpuAmd ||
                          hardware.HardwareType == HardwareType.GpuIntel)
                 {
-                    var sample = new GpuSample { Type = hardware.HardwareType, Name = hardware.Name ?? "" };
+                    var sample = new GpuSample { Id = hardware.Identifier.ToString(), Type = hardware.HardwareType, Name = hardware.Name ?? "" };
                     foreach (var sensor in hardware.Sensors)
                     {
                         if (!sensor.Value.HasValue) continue;
@@ -402,7 +434,7 @@ public class TelemetryMonitor : IDisposable
                     {
                         if (sensor.Value.HasValue && sensor.SensorType == SensorType.Fan && sensor.Value.Value > 0)
                         {
-                            boardFans.Add((sensor.Name ?? "", sensor.Value.Value));
+                            boardFans.Add((sensor.Identifier.ToString(), sensor.Name ?? "", sensor.Value.Value));
                         }
                     }
                     foreach (var sub in hardware.SubHardware)
@@ -414,7 +446,7 @@ public class TelemetryMonitor : IDisposable
 
                             if (sensor.SensorType == SensorType.Fan && val > 0)
                             {
-                                boardFans.Add((sensor.Name ?? "", val));
+                                boardFans.Add((sensor.Identifier.ToString(), sensor.Name ?? "", val));
                             }
                             else if (sensor.SensorType == SensorType.Temperature && cpuTemp == 0 && val > 20 && val < 110)
                             {
@@ -425,33 +457,41 @@ public class TelemetryMonitor : IDisposable
                 }
                 else if (hardware.HardwareType == HardwareType.Storage)
                 {
+                    if (IsVirtualLcdStorage(hardware))
+                    {
+                        continue;
+                    }
+                    float sTemp = 0, sUsage = 0, sRead = 0, sWrite = 0;
                     foreach (var sensor in hardware.Sensors)
                     {
                         if (!sensor.Value.HasValue) continue;
                         float val = sensor.Value.Value;
 
-                        if (sensor.SensorType == SensorType.Temperature && val > 0 && diskTemp == 0)
+                        if (sensor.SensorType == SensorType.Temperature && val > 0 && sTemp == 0)
                         {
-                            diskTemp = val;
+                            sTemp = val;
                         }
                         else if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Total", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (val > diskUsage) diskUsage = val;
+                            if (val > sUsage) sUsage = val;
                         }
                         else if (sensor.SensorType == SensorType.Throughput)
                         {
                             float mb = val / (1024f * 1024f);
-                            if (sensor.Name.Contains("Read", StringComparison.OrdinalIgnoreCase)) diskReadMb += mb;
-                            else if (sensor.Name.Contains("Write", StringComparison.OrdinalIgnoreCase)) diskWriteMb += mb;
+                            if (sensor.Name.Contains("Read", StringComparison.OrdinalIgnoreCase)) sRead += mb;
+                            else if (sensor.Name.Contains("Write", StringComparison.OrdinalIgnoreCase)) sWrite += mb;
                         }
                     }
+                    diskSamples.Add((hardware.Identifier.ToString(), hardware.Name ?? "SSD/NVMe", sTemp, sUsage, sRead, sWrite));
                 }
             }
 
             if (gpuSamples.Count > 0)
             {
                 gpuSamples.Sort((a, b) => b.Score.CompareTo(a.Score));
-                var primary = gpuSamples[0];
+                var primary = (!string.IsNullOrEmpty(prefs.PreferredGpuId)
+                    ? gpuSamples.Find(g => string.Equals(g.Id, prefs.PreferredGpuId, StringComparison.OrdinalIgnoreCase))
+                    : null) ?? gpuSamples[0];
                 gpuTemp = primary.Temp;
                 gpuHotSpot = primary.HotSpot;
                 gpuUsage = primary.Usage;
@@ -460,20 +500,44 @@ public class TelemetryMonitor : IDisposable
                 gpuPower = primary.Power;
                 gpuFan = primary.Fan;
 
-                for (int i = 1; i < gpuSamples.Count; i++)
+                if (string.IsNullOrEmpty(prefs.PreferredGpuId))
                 {
-                    var sec = gpuSamples[i];
-                    if (gpuTemp == 0 && sec.Temp > 0) gpuTemp = sec.Temp;
-                    if (gpuHotSpot == 0 && sec.HotSpot > 0) gpuHotSpot = sec.HotSpot;
-                    if (gpuUsage == 0 && sec.Usage > 0) gpuUsage = sec.Usage;
-                    if (gpuClock == 0 && sec.Clock > 0) gpuClock = sec.Clock;
-                    if (gpuPower == 0 && sec.Power > 0) gpuPower = sec.Power;
+                    for (int i = 0; i < gpuSamples.Count; i++)
+                    {
+                        var sec = gpuSamples[i];
+                        if (sec == primary) continue;
+                        if (gpuTemp == 0 && sec.Temp > 0) gpuTemp = sec.Temp;
+                        if (gpuHotSpot == 0 && sec.HotSpot > 0) gpuHotSpot = sec.HotSpot;
+                        if (gpuUsage == 0 && sec.Usage > 0) gpuUsage = sec.Usage;
+                        if (gpuClock == 0 && sec.Clock > 0) gpuClock = sec.Clock;
+                        if (gpuPower == 0 && sec.Power > 0) gpuPower = sec.Power;
+                    }
+                }
+
+                if (cpuTemp == 0)
+                {
+                    var amdSocFallback = gpuSamples.Find(g => g.Type == HardwareType.GpuAmd && g.Temp > 0);
+                    if (amdSocFallback != null)
+                    {
+                        cpuTemp = amdSocFallback.Temp;
+                    }
                 }
             }
 
             if (boardFans.Count > 0)
             {
-                foreach (var (name, rpm) in boardFans)
+                if (!string.IsNullOrEmpty(prefs.PreferredPumpFanId))
+                {
+                    var matchPump = boardFans.Find(f => string.Equals(f.Id, prefs.PreferredPumpFanId, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(matchPump.Id)) pumpFan = matchPump.Rpm;
+                }
+                if (!string.IsNullOrEmpty(prefs.PreferredCpuFanId))
+                {
+                    var matchCpu = boardFans.Find(f => string.Equals(f.Id, prefs.PreferredCpuFanId, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrEmpty(matchCpu.Id)) cpuFan = matchCpu.Rpm;
+                }
+
+                foreach (var (_, name, rpm) in boardFans)
                 {
                     if (pumpFan == 0 &&
                         (name.Contains("Pump", StringComparison.OrdinalIgnoreCase) ||
@@ -488,11 +552,46 @@ public class TelemetryMonitor : IDisposable
                     }
                 }
 
-                foreach (var (_, rpm) in boardFans)
+                foreach (var (_, _, rpm) in boardFans)
                 {
                     if (cpuFan == 0) cpuFan = rpm;
                     else if (pumpFan == 0 && Math.Abs(rpm - cpuFan) > 1f) pumpFan = rpm;
                 }
+            }
+
+            if (diskSamples.Count > 0)
+            {
+                var chosenDisk = !string.IsNullOrEmpty(prefs.PreferredDiskId)
+                    ? diskSamples.Find(d => string.Equals(d.Id, prefs.PreferredDiskId, StringComparison.OrdinalIgnoreCase))
+                    : default;
+                if (!string.IsNullOrEmpty(chosenDisk.Id))
+                {
+                    diskTemp = chosenDisk.Temp;
+                    diskUsage = chosenDisk.Usage;
+                    diskReadMb = chosenDisk.ReadMb;
+                    diskWriteMb = chosenDisk.WriteMb;
+                }
+                else
+                {
+                    foreach (var d in diskSamples)
+                    {
+                        if (diskTemp == 0 && d.Temp > 0) diskTemp = d.Temp;
+                        if (d.Usage > diskUsage) diskUsage = d.Usage;
+                        diskReadMb += d.ReadMb;
+                        diskWriteMb += d.WriteMb;
+                    }
+                }
+            }
+
+            var gpuOpts = new List<SensorOption>(gpuSamples.Count);
+            foreach (var g in gpuSamples) gpuOpts.Add(new SensorOption(g.Id, g.Name));
+            var fanOpts = new List<SensorOption>(boardFans.Count);
+            foreach (var f in boardFans) fanOpts.Add(new SensorOption(f.Id, $"{f.Name} ({f.Rpm:0} RPM)"));
+            var diskOpts = new List<SensorOption>(diskSamples.Count);
+            foreach (var d in diskSamples) diskOpts.Add(new SensorOption(d.Id, $"{d.Name} ({d.Temp:0.#}°C)"));
+            lock (_catalogSync)
+            {
+                _sensorCatalog = new SensorCatalogSnapshot(gpuOpts, fanOpts, diskOpts);
             }
 
             // Sincronização e enriquecimento via shareMemory_SysInfo (HWINFO.exe / TRCC) se ativo
@@ -674,11 +773,52 @@ public class TelemetryMonitor : IDisposable
         }
     }
 
+    internal static bool IsVirtualLcdStorage(string? name, string? identifier)
+    {
+        if (string.IsNullOrEmpty(name) && string.IsNullOrEmpty(identifier)) return false;
+        return ContainsLcdVendorToken(name) || ContainsLcdVendorToken(identifier);
+    }
+
+    private static bool IsVirtualLcdStorage(IHardware hardware) =>
+        hardware.HardwareType == HardwareType.Storage &&
+        IsVirtualLcdStorage(hardware.Name, hardware.Identifier.ToString());
+
+    private static bool ContainsLcdVendorToken(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        return text.Contains("USBLCD", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("USB PRC", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("USB_PRC", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Xsail", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Thermalright", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public IReadOnlyList<string> GetProtectedVirtualStorageDevices()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (var hw in _computer.Hardware)
+            {
+                if (IsVirtualLcdStorage(hw))
+                {
+                    list.Add($"{hw.Name} ({hw.Identifier})");
+                }
+            }
+        }
+        catch { }
+        return list;
+    }
+
     private class UpdateVisitor : IVisitor
     {
         public void VisitComputer(IComputer computer) => computer.Traverse(this);
         public void VisitHardware(IHardware hardware)
         {
+            if (IsVirtualLcdStorage(hardware))
+            {
+                return;
+            }
             hardware.Update();
             foreach (IHardware subHardware in hardware.SubHardware) subHardware.Accept(this);
         }
