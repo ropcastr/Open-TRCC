@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\WatercoolerLcd.Core\WatercoolerLcd.Core.csproj" />
+    <ProjectReference Include="..\..\src\WatercoolerLcd.Renderer\WatercoolerLcd.Renderer.csproj" />
+    <ProjectReference Include="..\..\src\WatercoolerLcd.Telemetry\WatercoolerLcd.Telemetry.csproj" />
   </ItemGroup>
 
 </Project>

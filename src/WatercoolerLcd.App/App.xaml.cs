@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
 using System.Windows;
 
 namespace WatercoolerLcd.App;
@@ -8,8 +11,11 @@ namespace WatercoolerLcd.App;
 public partial class App : System.Windows.Application
 {
     private static readonly string LogFile = ResolveWritableLogPath();
-    private const string InstanceMutexName = "Local\\OpenTRCC-9F82C10E-6F3C-4E7B-8A4D-3D19EF4A7B82";
+    private const string InstanceMutexName = "Local\\OpenTRCC_SingleInstance_9F82C10E";
+    private const string ActivateEventName = "Local\\OpenTRCC_ActivateWindow_9F82C10E";
     private static Mutex? _instanceMutex;
+    private static EventWaitHandle? _activateEvent;
+    private static RegisteredWaitHandle? _activateWaitRegistration;
     private static bool _ownsInstanceMutex;
 
     private static string GetUserDataDirectory() => Path.Combine(
@@ -90,16 +96,104 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private static Mutex CreateSharedSessionMutex()
+    {
+        try
+        {
+            var security = new MutexSecurity();
+            security.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                MutexRights.Modify | MutexRights.Synchronize,
+                AccessControlType.Allow));
+            return MutexAcl.Create(initiallyOwned: false, InstanceMutexName, out _, security);
+        }
+        catch
+        {
+            return new Mutex(initiallyOwned: false, InstanceMutexName);
+        }
+    }
+
+    private static EventWaitHandle CreateSharedSessionActivateEvent()
+    {
+        try
+        {
+            var security = new EventWaitHandleSecurity();
+            security.AddAccessRule(new EventWaitHandleAccessRule(
+                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize,
+                AccessControlType.Allow));
+            return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, ActivateEventName, out _, security);
+        }
+        catch
+        {
+            return new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+        }
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
-        _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out bool createdNew);
-        _ownsInstanceMutex = createdNew;
-        if (!createdNew)
+        bool offlinePreview = e.Args.Any(arg =>
+            string.Equals(arg, "--offline-preview", StringComparison.OrdinalIgnoreCase));
+        bool directScsi = e.Args.Any(arg =>
+            string.Equals(arg, "--direct-scsi", StringComparison.OrdinalIgnoreCase));
+        bool startMinimized = e.Args.Any(arg =>
+            string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
+
+        _activateEvent = CreateSharedSessionActivateEvent();
+        _instanceMutex = CreateSharedSessionMutex();
+
+        try
         {
-            SafeLog("Another Open-TRCC instance is already running; this launch will exit.");
-            Shutdown();
+            _ownsInstanceMutex = _instanceMutex.WaitOne(
+                directScsi ? TimeSpan.FromMilliseconds(3500) : TimeSpan.Zero,
+                exitContext: false);
+        }
+        catch (AbandonedMutexException)
+        {
+            _ownsInstanceMutex = true;
+        }
+
+        if (!_ownsInstanceMutex)
+        {
+            SafeLog("Another Open-TRCC instance is already running; signaling existing window and exiting.");
+            if (!startMinimized)
+            {
+                try { _activateEvent?.Set(); } catch { }
+            }
+            _activateEvent?.Dispose();
+            _activateEvent = null;
+            _instanceMutex?.Dispose();
+            _instanceMutex = null;
+            Shutdown(0);
             return;
         }
+
+        _activateWaitRegistration = ThreadPool.RegisterWaitForSingleObject(
+            _activateEvent,
+            static (state, timedOut) =>
+            {
+                if (state is App app)
+                {
+                    _ = app.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (app.MainWindow is MainWindow mainWin)
+                        {
+                            mainWin.ShowAndRestore();
+                        }
+                    }));
+                }
+            },
+            this,
+            Timeout.Infinite,
+            executeOnlyOnce: false);
+
+        SessionEnding += (_, _) =>
+        {
+            if (MainWindow is MainWindow mainWin)
+            {
+                mainWin.PrepareForWindowsSessionEnding();
+            }
+        };
 
         SetLanguage(LoadSavedLanguage());
         SafeLog("App OnStartup called.", overwrite: true);
@@ -120,15 +214,8 @@ public partial class App : System.Windows.Application
         try
         {
             SafeLog("Creating MainWindow...");
-            bool offlinePreview = e.Args.Any(arg =>
-                string.Equals(arg, "--offline-preview", StringComparison.OrdinalIgnoreCase));
-            bool directScsi = e.Args.Any(arg =>
-                string.Equals(arg, "--direct-scsi", StringComparison.OrdinalIgnoreCase));
-            var win = new MainWindow(offlinePreview, directScsi);
+            var win = new MainWindow(offlinePreview, directScsi, startMinimized);
             MainWindow = win;
-
-            bool startMinimized = e.Args.Any(arg =>
-                string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
 
             if (!startMinimized)
             {
@@ -162,21 +249,26 @@ public partial class App : System.Windows.Application
     internal static void ReleaseInstanceMutexForElevatedRestart()
     {
         if (!_ownsInstanceMutex || _instanceMutex == null) return;
-        _instanceMutex.ReleaseMutex();
+        try { _instanceMutex.ReleaseMutex(); } catch { }
         _ownsInstanceMutex = false;
     }
 
     internal static void ReacquireInstanceMutexAfterFailedRestart()
     {
         if (_instanceMutex == null || _ownsInstanceMutex) return;
-        _ownsInstanceMutex = _instanceMutex.WaitOne(0);
+        try { _ownsInstanceMutex = _instanceMutex.WaitOne(0); } catch { }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { _activateWaitRegistration?.Unregister(null); } catch { }
+        _activateWaitRegistration = null;
+        _activateEvent?.Dispose();
+        _activateEvent = null;
+
         if (_ownsInstanceMutex)
         {
-            _instanceMutex?.ReleaseMutex();
+            try { _instanceMutex?.ReleaseMutex(); } catch { }
             _ownsInstanceMutex = false;
         }
         _instanceMutex?.Dispose();

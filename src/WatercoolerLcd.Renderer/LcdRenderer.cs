@@ -51,6 +51,7 @@ public class LcdRenderer : IDisposable
 
     // Histórico para MiniSparkline (últimos 40 pontos por sensor)
     private readonly Dictionary<MetricType, List<float>> _metricHistory = new();
+    private readonly Dictionary<(string Family, bool Bold), SKTypeface> _typefaceCache = new();
     private DateTime _lastHistorySample = DateTime.MinValue;
     private long _tickCounter;
     private bool _isDisposed;
@@ -59,6 +60,8 @@ public class LcdRenderer : IDisposable
     public string? SelectedWidgetId { get; set; }
     public bool ShowEditorGrid { get; set; }
     public bool IsCalibrationMode { get; set; }
+    public float? SnapGuideVerticalCanvasX { get; set; }
+    public float? SnapGuideHorizontalCanvasY { get; set; }
     public object RenderLock => _renderLock;
     public int LoadedFrameCount => _cachedFrames?.Count ?? (_staticBackgroundBitmap != null ? 1 : 0);
 
@@ -320,7 +323,10 @@ public class LcdRenderer : IDisposable
     {
         List<SKBitmap>? newFrames = null;
         SKBitmap? newStatic = null;
-        int maxDecodeSide = Math.Clamp(Math.Max(OutputWidth, OutputHeight) * 2, 512, 1280);
+        int maxOutput = Math.Max(OutputWidth, OutputHeight);
+        int maxDecodeSide = maxOutput <= 640
+            ? Math.Clamp(maxOutput * 2, 320, 640)
+            : Math.Clamp(maxOutput, 640, 960);
 
         if (File.Exists(filePath))
         {
@@ -619,6 +625,10 @@ public class LcdRenderer : IDisposable
                 decH = Math.Max(2, ((int)MathF.Round(probed.Height * scale) / 2) * 2);
             }
 
+            long bytesPerFrame = Math.Max(1L, (long)decW * decH * 4L);
+            int maxFramesByRam = (int)Math.Clamp((160L * 1024L * 1024L) / bytesPerFrame, 30L, maxFrames);
+            int effectiveMaxFrames = Math.Min(maxFrames, maxFramesByRam);
+
             var list = new List<SKBitmap>();
             string ssArg = startSeconds > 0.05f
                 ? $"-ss {startSeconds.ToString("0.##", CultureInfo.InvariantCulture)} "
@@ -631,7 +641,7 @@ public class LcdRenderer : IDisposable
             var psi = new ProcessStartInfo
             {
                 FileName = ffmpegPath,
-                Arguments = $"-nostats -loglevel error {ssArg}{tArg}-i \"{mediaPath}\" -vf \"{vf}\" -vframes {maxFrames} -f rawvideo -pix_fmt bgra -",
+                Arguments = $"-nostats -loglevel error {ssArg}{tArg}-i \"{mediaPath}\" -vf \"{vf}\" -vframes {effectiveMaxFrames} -f rawvideo -pix_fmt bgra -",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = false,
@@ -641,11 +651,16 @@ public class LcdRenderer : IDisposable
             using var proc = Process.Start(psi);
             if (proc == null) return null;
 
+            using var timeoutTimer = new System.Threading.Timer(_ =>
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            }, null, TimeSpan.FromSeconds(25), Timeout.InfiniteTimeSpan);
+
             int frameBytesCount = decW * decH * 4;
             byte[] buffer = new byte[frameBytesCount];
             var stream = proc.StandardOutput.BaseStream;
 
-            while (list.Count < maxFrames)
+            while (list.Count < effectiveMaxFrames)
             {
                 int bytesRead = 0;
                 while (bytesRead < frameBytesCount)
@@ -662,7 +677,7 @@ public class LcdRenderer : IDisposable
                 list.Add(bmp);
             }
 
-            try { if (!proc.HasExited) proc.Kill(); } catch { }
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
             return list.Count > 0 ? list : null;
         }
         catch
@@ -709,12 +724,15 @@ public class LcdRenderer : IDisposable
         }
     }
 
-    public byte[] RenderFrame(HardwareMetrics metrics)
+    public byte[] RenderFrame(HardwareMetrics metrics, bool includePreview = true, bool advanceAnimation = true)
     {
         lock (_renderLock)
         {
             EnsureLogicalCanvasForCurrentRotation();
-            _tickCounter++;
+            if (advanceAnimation)
+            {
+                _tickCounter++;
+            }
             UpdateMetricHistory(metrics);
 
             // Auto-reload mask if path changed
@@ -766,10 +784,13 @@ public class LcdRenderer : IDisposable
                         CurrentTheme.BackgroundOffsetX,
                         CurrentTheme.BackgroundOffsetY);
 
-                    _currentFrameIndex++;
-                    if (_currentFrameIndex >= _cachedFrames.Count)
+                    if (advanceAnimation)
                     {
-                        _currentFrameIndex = CurrentTheme.IsLoop ? 0 : _cachedFrames.Count - 1;
+                        _currentFrameIndex++;
+                        if (_currentFrameIndex >= _cachedFrames.Count)
+                        {
+                            _currentFrameIndex = CurrentTheme.IsLoop ? 0 : _cachedFrames.Count - 1;
+                        }
                     }
                 }
                 else if (CurrentTheme.BackgroundStyle == BackgroundStylePreset.CustomMediaOrSolid &&
@@ -850,30 +871,52 @@ public class LcdRenderer : IDisposable
 
             // =========================================================================
             // GERAÇÃO DO PREVIEW DE ESTÚDIO (Aplica Girar Imagem + Grade + Alças Gizmo)
+            // Quando minimizado na bandeja (includePreview == false), pula completamente.
             // =========================================================================
-            _previewCanvas.Clear(SKColors.Black);
-            _previewCanvas.Save();
-            _previewCanvas.Translate(OutputWidth / 2f, OutputHeight / 2f);
-            if (MathF.Abs(imageAngleDeg) > 0.01f)
+            if (includePreview)
             {
-                _previewCanvas.RotateDegrees(imageAngleDeg);
-            }
-            _previewCanvas.Translate(-CanvasWidth / 2f, -CanvasHeight / 2f);
-            _previewCanvas.DrawBitmap(_canvasBitmap, 0, 0, bitmapSamplingPaint);
-            if (ShowEditorGrid)
-            {
-                DrawEditorGridOverlay(_previewCanvas);
-            }
-            if (!string.IsNullOrEmpty(SelectedWidgetId))
-            {
-                var sel = CurrentTheme.Widgets.Find(w => w.Id == SelectedWidgetId);
-                if (sel != null)
+                _previewCanvas.Clear(SKColors.Black);
+                _previewCanvas.Save();
+                _previewCanvas.Translate(OutputWidth / 2f, OutputHeight / 2f);
+                if (MathF.Abs(imageAngleDeg) > 0.01f)
                 {
-                    DrawSelectionHighlight(_previewCanvas, sel);
+                    _previewCanvas.RotateDegrees(imageAngleDeg);
                 }
+                _previewCanvas.Translate(-CanvasWidth / 2f, -CanvasHeight / 2f);
+                _previewCanvas.DrawBitmap(_canvasBitmap, 0, 0, bitmapSamplingPaint);
+                if (ShowEditorGrid)
+                {
+                    DrawEditorGridOverlay(_previewCanvas);
+                }
+                if (SnapGuideVerticalCanvasX.HasValue || SnapGuideHorizontalCanvasY.HasValue)
+                {
+                    using var guidePaint = new SKPaint
+                    {
+                        Color = new SKColor(56, 189, 248, 210),
+                        StrokeWidth = 1.2f,
+                        IsAntialias = true,
+                        PathEffect = SKPathEffect.CreateDash(new[] { 4f, 3f }, 0)
+                    };
+                    if (SnapGuideVerticalCanvasX is { } gx)
+                    {
+                        _previewCanvas.DrawLine(gx, 0, gx, CanvasHeight, guidePaint);
+                    }
+                    if (SnapGuideHorizontalCanvasY is { } gy)
+                    {
+                        _previewCanvas.DrawLine(0, gy, CanvasWidth, gy, guidePaint);
+                    }
+                }
+                if (!string.IsNullOrEmpty(SelectedWidgetId))
+                {
+                    var sel = CurrentTheme.Widgets.Find(w => w.Id == SelectedWidgetId);
+                    if (sel != null)
+                    {
+                        DrawSelectionHighlight(_previewCanvas, sel);
+                    }
+                }
+                _previewCanvas.Restore();
+                _previewCanvas.Flush();
             }
-            _previewCanvas.Restore();
-            _previewCanvas.Flush();
 
             // =========================================================================
             // SAÍDA FÍSICA DO HARDWARE (Aplica Girar Imagem + Pré-rotação nativa SPI/HID)
@@ -903,12 +946,9 @@ public class LcdRenderer : IDisposable
         lock (_renderLock)
         {
             int byteCount = OutputWidth * OutputHeight * 4;
-            if (_previewBgraBuffer.Length != byteCount)
-            {
-                _previewBgraBuffer = new byte[byteCount];
-            }
-            Marshal.Copy(_previewBitmap.GetPixels(), _previewBgraBuffer, 0, byteCount);
-            return _previewBgraBuffer;
+            var snapshot = new byte[byteCount];
+            Marshal.Copy(_previewBitmap.GetPixels(), snapshot, 0, byteCount);
+            return snapshot;
         }
     }
 
@@ -1775,7 +1815,12 @@ public class LcdRenderer : IDisposable
             case MetricType.TimeWithSeconds:
                 return (0f, 100f, DateTime.Now.ToString("HH:mm:ss"));
             case MetricType.Date:
-                return (0f, 100f, DateTime.Now.ToString("dd/MM/yyyy"));
+            {
+                string fmt = CultureInfo.CurrentUICulture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase)
+                    ? "MM/dd/yyyy"
+                    : "dd/MM/yyyy";
+                return (0f, 100f, DateTime.Now.ToString(fmt));
+            }
             case MetricType.CustomText:
             default:
                 return (0f, 100f, widget.CustomTextValue ?? "");
@@ -1843,14 +1888,23 @@ public class LcdRenderer : IDisposable
         canvas.Restore();
     }
 
-    private static SKTypeface GetTypeface(string? family, bool isBold)
+    private SKTypeface GetTypeface(string? family, bool isBold)
     {
-        return SKTypeface.FromFamilyName(
-            string.IsNullOrWhiteSpace(family) ? "Segoe UI" : family,
+        string normalized = string.IsNullOrWhiteSpace(family) ? "Segoe UI" : family.Trim();
+        var key = (normalized, isBold);
+        if (_typefaceCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        var created = SKTypeface.FromFamilyName(
+            normalized,
             isBold ? SKFontStyle.Bold : SKFontStyle.Normal) ?? SKTypeface.Default;
+        _typefaceCache[key] = created;
+        return created;
     }
 
-    private static void DrawCircularGauge(
+    private void DrawCircularGauge(
         SKCanvas canvas, TelemetryWidgetConfig widget, float value, float maxScale, string displayText, SKColor color)
     {
         float r = Math.Max(20f, widget.GaugeRadius);
@@ -1903,7 +1957,7 @@ public class LcdRenderer : IDisposable
 
         // Valor central
         float valFontSize = widget.FontSize > 0 ? widget.FontSize : 16f;
-        using var tf = GetTypeface(widget.FontFamily, widget.IsBold);
+        var tf = GetTypeface(widget.FontFamily, widget.IsBold);
         using (var font = new SKFont(tf, valFontSize))
         using (var paint = new SKPaint { Color = SKColors.White, IsAntialias = true })
         {
@@ -1926,7 +1980,7 @@ public class LcdRenderer : IDisposable
         }
     }
 
-    private static void DrawDualRingGauge(
+    private void DrawDualRingGauge(
         SKCanvas canvas, TelemetryWidgetConfig widget, float value, float maxScale, string displayText, SKColor color, HardwareMetrics metrics)
     {
         float rOuter = Math.Max(24f, widget.GaugeRadius);
@@ -1973,14 +2027,14 @@ public class LcdRenderer : IDisposable
 
         // Exibe % de uso na base do gauge
         string loadSubText = $"{secondaryVal:0}%";
-        using var tf = GetTypeface(widget.FontFamily, true);
+        var tf = GetTypeface(widget.FontFamily, true);
         using var subFont = new SKFont(tf, 8.5f);
         using var subPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
         float sw = subFont.MeasureText(loadSubText);
         canvas.DrawText(loadSubText, -sw / 2f, rOuter * 0.85f, subFont, subPaint);
     }
 
-    private static void DrawBarMeter(
+    private void DrawBarMeter(
         SKCanvas canvas, TelemetryWidgetConfig widget, float value, float maxScale, string displayText, SKColor color)
     {
         float w = Math.Max(48f, widget.Width);
@@ -2023,7 +2077,7 @@ public class LcdRenderer : IDisposable
         }
 
         string fullText = string.IsNullOrEmpty(widget.Label) ? displayText : $"{widget.Label}: {displayText}";
-        using var tf = GetTypeface(widget.FontFamily, widget.IsBold);
+        var tf = GetTypeface(widget.FontFamily, widget.IsBold);
         using var font = new SKFont(tf, Math.Min(h * 0.62f, widget.FontSize > 0 ? widget.FontSize : 11f));
         float textW = font.MeasureText(fullText);
         if (widget.ShowShadow)
@@ -2115,7 +2169,7 @@ public class LcdRenderer : IDisposable
         }
 
         // Cabeçalho com Label à esquerda e Valor à direita
-        using var tf = GetTypeface(widget.FontFamily, widget.IsBold);
+        var tf = GetTypeface(widget.FontFamily, widget.IsBold);
         using var lblFont = new SKFont(tf, 9f);
         using var valFont = new SKFont(tf, Math.Clamp(widget.FontSize, 10f, 16f));
         using var lblPaint = new SKPaint { Color = new SKColor(148, 163, 184), IsAntialias = true };
@@ -2134,7 +2188,7 @@ public class LcdRenderer : IDisposable
         canvas.DrawText(displayText, rect.Right - vw - 6f, rect.Top + 14f, valFont, valPaint);
     }
 
-    private static void DrawDigitalCard(
+    private void DrawDigitalCard(
         SKCanvas canvas, TelemetryWidgetConfig widget, string displayText, SKColor color)
     {
         float w = Math.Max(48f, widget.Width);
@@ -2172,7 +2226,7 @@ public class LcdRenderer : IDisposable
         };
         canvas.DrawRoundRect(rect, 6f, 6f, borderPaint);
 
-        using var tf = GetTypeface(widget.FontFamily, widget.IsBold);
+        var tf = GetTypeface(widget.FontFamily, widget.IsBold);
         if (!string.IsNullOrEmpty(widget.Label))
         {
             using var lblFont = new SKFont(tf, 8.5f);
@@ -2196,7 +2250,7 @@ public class LcdRenderer : IDisposable
         }
     }
 
-    private static void DrawTextOnly(
+    private void DrawTextOnly(
         SKCanvas canvas, TelemetryWidgetConfig widget, string displayText, SKColor color)
     {
         string fullText = string.IsNullOrEmpty(widget.Label)
@@ -2204,7 +2258,7 @@ public class LcdRenderer : IDisposable
             : (string.IsNullOrEmpty(displayText) ? widget.Label : $"{widget.Label} {displayText}");
 
         float fontSize = widget.FontSize > 0 ? widget.FontSize : 16f;
-        using var tf = GetTypeface(widget.FontFamily, widget.IsBold);
+        var tf = GetTypeface(widget.FontFamily, widget.IsBold);
         using var font = new SKFont(tf, fontSize);
         float textW = font.MeasureText(fullText);
 
@@ -2395,6 +2449,11 @@ public class LcdRenderer : IDisposable
                 _cachedFrames?.Clear();
                 _staticBackgroundBitmap?.Dispose();
                 _maskBitmap?.Dispose();
+                foreach (var tf in _typefaceCache.Values)
+                {
+                    tf.Dispose();
+                }
+                _typefaceCache.Clear();
                 _screenCaptureBitmap.Dispose();
                 _previewCanvas.Dispose();
                 _previewBitmap.Dispose();

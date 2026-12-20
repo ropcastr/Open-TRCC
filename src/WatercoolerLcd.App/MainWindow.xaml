@@ -449,14 +449,14 @@
                                             <StackPanel Margin="0,0,4,0">
                                                 <TextBlock Text="Cor de fundo:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
-                                                    <Border x:Name="BdBgColorSwatch" Width="24" Height="24" CornerRadius="4" Background="#090D16" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
+                                                    <Border x:Name="BdBgColorSwatch" Width="24" Height="24" CornerRadius="4" Background="#090D16" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0" Cursor="Hand" ToolTip="Clique para escolher uma cor visualmente" MouseLeftButtonDown="ColorSwatch_MouseLeftButtonDown"/>
                                                     <TextBox x:Name="TxtBgColor" Text="#090D16" TextChanged="TxtBgColor_TextChanged"/>
                                                 </DockPanel>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
                                                 <TextBlock Text="Cor de destaque:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
-                                                    <Border x:Name="BdAccentColorSwatch" Width="24" Height="24" CornerRadius="4" Background="#38BDF8" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
+                                                    <Border x:Name="BdAccentColorSwatch" Width="24" Height="24" CornerRadius="4" Background="#38BDF8" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0" Cursor="Hand" ToolTip="Clique para escolher uma cor visualmente" MouseLeftButtonDown="ColorSwatch_MouseLeftButtonDown"/>
                                                     <TextBox x:Name="TxtAccentColor" Text="#38BDF8" TextChanged="TxtAccentColor_TextChanged"/>
                                                 </DockPanel>
                                             </StackPanel>
@@ -677,6 +677,11 @@
 
                     <!-- PALCO CENTRAL DO BLOCO / DISPLAY COM CHASSI FÍSICO ROTACIONÁVEL (0..360°) -->
                     <Grid Grid.Row="1" Margin="0,2,0,8" ClipToBounds="True">
+                        <Border x:Name="BdToastNotification" Visibility="Collapsed" IsHitTestVisible="False"
+                                Panel.ZIndex="20" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,8,0,0"
+                                Background="#EC0E1726" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="999" Padding="14,6">
+                            <TextBlock x:Name="TxtToastNotification" Text="" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                        </Border>
                         <!-- Marcas de alinhamento do palco: decorativas, fora da área real do LCD. -->
                         <Ellipse Width="640" Height="640" HorizontalAlignment="Center" VerticalAlignment="Center"
                                  IsHitTestVisible="False" Opacity="0.82">
@@ -812,7 +817,7 @@
 
                     <!-- Faixa Compacta de Sensores ao Vivo -->
                     <UniformGrid Grid.Row="3" Columns="4">
-                        <Border Background="#142131" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="0,0,4,0">
+                        <Border x:Name="BdCpuLiveCard" Background="#142131" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="7" Padding="8,5" Margin="0,0,4,0" MouseLeftButtonDown="BdCpuLiveCard_MouseLeftButtonDown">
                             <StackPanel>
                                 <TextBlock Text="CPU" FontSize="10.5" FontWeight="Bold" Foreground="#B0BED0"/>
                                 <TextBlock x:Name="TxtCpuLive" Text="-- °C • -- %" FontSize="13" FontWeight="Bold" Foreground="#F8FAFC"/>
@@ -876,7 +881,7 @@
                     <!-- ABA DIR 0: PROPRIEDADES DO ELEMENTO SELECIONADO -->
                     <TabItem Header="Editar elemento">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,8,4,8">
-                            <StackPanel x:Name="PnlWidgetInspector">
+                            <StackPanel>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
@@ -885,6 +890,11 @@
                                     <TextBlock Text="Elemento:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#A7B5C7" FontWeight="SemiBold"/>
                                     <ComboBox x:Name="CmbWidgetSelector" Grid.Column="1" SelectionChanged="CmbWidgetSelector_SelectionChanged"/>
                                 </Grid>
+                                <Border x:Name="BdNoWidgetSelectedHint" Visibility="Collapsed" Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
+                                    <TextBlock Text="Nenhum elemento selecionado — clique em um elemento na prévia ou escolha um na lista à esquerda para editar cor, fonte e tamanho."
+                                               FontSize="12" Foreground="#B0BED0" TextWrapping="Wrap"/>
+                                </Border>
+                                <StackPanel x:Name="PnlWidgetInspector">
 
                                 <!-- Sensor & Estilo Visual -->
                                 <Border Background="#101A27" BorderBrush="#2A3A50" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
@@ -914,8 +924,10 @@
                                             </StackPanel>
                                         </UniformGrid>
 
-                                        <TextBlock Text="Texto personalizado (para Texto Livre):" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
-                                        <TextBox x:Name="TxtWidgetCustomText" TextChanged="TxtWidgetProps_TextChanged"/>
+                                        <StackPanel x:Name="PnlCustomTextControls">
+                                            <TextBlock Text="Texto personalizado (para Texto Livre):" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
+                                            <TextBox x:Name="TxtWidgetCustomText" TextChanged="TxtWidgetProps_TextChanged"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
 
@@ -927,14 +939,14 @@
                                             <StackPanel Margin="0,0,4,0">
                                                 <TextBlock Text="Cor principal:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
-                                                    <Border x:Name="BdPrimaryColorSwatch" Width="26" Height="26" CornerRadius="5" Background="#00F0FF" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
+                                                    <Border x:Name="BdPrimaryColorSwatch" Width="26" Height="26" CornerRadius="5" Background="#00F0FF" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0" Cursor="Hand" ToolTip="Clique para escolher uma cor visualmente" MouseLeftButtonDown="ColorSwatch_MouseLeftButtonDown"/>
                                                     <TextBox x:Name="TxtWidgetColorHex" Text="#00F0FF" TextChanged="TxtWidgetProps_TextChanged"/>
                                                 </DockPanel>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
                                                 <TextBlock Text="Cor secundária:" FontSize="12" Foreground="#A7B5C7" Margin="0,0,0,3"/>
                                                 <DockPanel>
-                                                    <Border x:Name="BdSecondaryColorSwatch" Width="26" Height="26" CornerRadius="5" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0"/>
+                                                    <Border x:Name="BdSecondaryColorSwatch" Width="26" Height="26" CornerRadius="5" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" DockPanel.Dock="Left" Margin="0,0,5,0" Cursor="Hand" ToolTip="Clique para escolher uma cor visualmente" MouseLeftButtonDown="ColorSwatch_MouseLeftButtonDown"/>
                                                     <TextBox x:Name="TxtWidgetSecondaryColorHex" Text="#1E293B" TextChanged="TxtWidgetProps_TextChanged"/>
                                                 </DockPanel>
                                             </StackPanel>
@@ -982,17 +994,17 @@
                                         </Grid>
                                         <Slider x:Name="SliderFontSize" Minimum="8" Maximum="48" Value="15" ValueChanged="SliderSizeProps_ValueChanged"/>
 
-                                        <UniformGrid Columns="2" Margin="0,0,0,4">
+                                        <UniformGrid x:Name="PnlDimensionControls" Columns="2" Margin="0,0,0,4">
                                             <StackPanel Margin="0,0,4,0">
                                                 <Grid>
-                                                    <TextBlock Text="Raio / Largura:" FontSize="12" Foreground="#CBD5E1"/>
+                                                    <TextBlock x:Name="TxtRadiusLabel" Text="Raio do anel:" FontSize="12" Foreground="#CBD5E1"/>
                                                     <TextBlock x:Name="TxtValRadius" Text="42 px" FontSize="12" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                                 </Grid>
                                                 <Slider x:Name="SliderRadius" Minimum="16" Maximum="240" Value="42" ValueChanged="SliderSizeProps_ValueChanged"/>
                                             </StackPanel>
                                             <StackPanel Margin="4,0,0,0">
                                                 <Grid>
-                                                    <TextBlock Text="Espessura / Alt.:" FontSize="12" Foreground="#CBD5E1"/>
+                                                    <TextBlock x:Name="TxtThicknessLabel" Text="Espessura do arco:" FontSize="12" Foreground="#CBD5E1"/>
                                                     <TextBlock x:Name="TxtValThickness" Text="6 px" FontSize="12" Foreground="#38BDF8" FontWeight="Bold" HorizontalAlignment="Right"/>
                                                 </Grid>
                                                 <Slider x:Name="SliderThickness" Minimum="2" Maximum="100" Value="6" ValueChanged="SliderSizeProps_ValueChanged"/>
@@ -1069,6 +1081,7 @@
                                         </UniformGrid>
                                     </StackPanel>
                                 </Border>
+                                </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
@@ -1118,7 +1131,18 @@
                                         <Separator Margin="0,4,0,8"/>
 
                                         <CheckBox x:Name="ChkStartWithWindows" Content="Iniciar minimizado na bandeja com o Windows"
-                                                  FontSize="12.5" Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed"/>
+                                                  FontSize="12.5" Margin="0,0,0,6" Checked="ChkStartWithWindows_Changed" Unchecked="ChkStartWithWindows_Changed"/>
+                                        <CheckBox x:Name="ChkSleepOnSessionLock" Content="Apagar display ao bloquear a sessão do Windows (Win+L)"
+                                                  FontSize="12.5" IsChecked="True" Checked="ChkSleepOnSessionLock_Changed" Unchecked="ChkSleepOnSessionLock_Changed"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Aviso de Sensores sem Admin -->
+                                <Border x:Name="BdSensorAdminNotice" Visibility="Collapsed" Background="#1F180B" BorderBrush="#B45309" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="Temperatura de CPU e rotação de fans exigem permissão de Administrador no Windows."
+                                                   FontSize="12" Foreground="#FCD34D" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <Button Content="Reabrir como Administrador" Click="BtnRelaunchAsAdmin_Click"/>
                                     </StackPanel>
                                 </Border>
 

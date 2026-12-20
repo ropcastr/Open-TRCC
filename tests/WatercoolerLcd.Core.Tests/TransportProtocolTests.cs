@@ -6,6 +6,8 @@ using System.Reflection.PortableExecutable;
 using System.Text;
 using WatercoolerLcd.Core;
 using WatercoolerLcd.Core.Transports;
+using WatercoolerLcd.Renderer;
+using WatercoolerLcd.Telemetry;
 using Xunit;
 
 namespace WatercoolerLcd.Core.Tests;
@@ -327,6 +329,94 @@ public sealed class TransportProtocolTests
             byte[] il = body.GetILBytes()!;
             // Em compilação Debug/Release C#, um método vazio tem apenas [0x2A] (ret) ou [0x00, 0x2A] (nop, ret)
             Assert.True(il is [0x2A] or [0x00, 0x2A], $"Esperado stub vazio em {name}, mas encontrado IL de {il.Length} bytes.");
+        }
+    }
+
+    [Fact]
+    public void DirectScsiStructLayout_MatchesWindowsKernelSizeOnCurrentArchitecture()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        ushort expectedHeaderSize = (ushort)(IntPtr.Size == 8 ? 56 : 44);
+        Assert.Equal(expectedHeaderSize, LcdDriver.NativeScsiHeaderSize);
+        Assert.True(LcdDriver.NativeScsiSenseOffset >= LcdDriver.NativeScsiHeaderSize);
+    }
+
+    [Fact]
+    public void ComputeContentFitRect_HonorsProportionalWidthHeightAndStretchModes()
+    {
+        // Fonte 16:9 (160x90) em destino 4:3 (320x240)
+        var fill = LcdRenderer.ComputeContentFitRect(160, 90, 320, 240, MediaFitMode.FillProportional);
+        Assert.True(fill.Width > 320f);
+        Assert.Equal(240f, fill.Height, 1);
+
+        var contain = LcdRenderer.ComputeContentFitRect(160, 90, 320, 240, MediaFitMode.ContainProportional);
+        Assert.Equal(320f, contain.Width, 1);
+        Assert.Equal(180f, contain.Height, 1);
+
+        var fitW = LcdRenderer.ComputeContentFitRect(160, 90, 320, 240, MediaFitMode.FitWidthOnly);
+        Assert.Equal(320f, fitW.Width, 1);
+        Assert.Equal(180f, fitW.Height, 1);
+
+        var fitH = LcdRenderer.ComputeContentFitRect(160, 90, 320, 240, MediaFitMode.FitHeightOnly);
+        Assert.Equal(240f, fitH.Height, 1);
+        Assert.True(fitH.Width > 320f);
+
+        var stretch = LcdRenderer.ComputeContentFitRect(160, 90, 320, 240, MediaFitMode.StretchToFill);
+        Assert.Equal(320f, stretch.Width, 1);
+        Assert.Equal(240f, stretch.Height, 1);
+    }
+
+    [Fact]
+    public void MapPhysicalToCanvas_RoundTripsCoordinatesAcrossImageRotations()
+    {
+        using var renderer = new LcdRenderer(ThemeConfig.CreateUniversalDashboard());
+        var metrics = new HardwareMetrics();
+
+        foreach (float angle in new[] { 0f, 90f, 180f, 270f })
+        {
+            renderer.CurrentTheme.SetEffectiveImageRotationDegrees(angle);
+            _ = renderer.RenderFrame(metrics, includePreview: false, advanceAnimation: false);
+
+            var (cx, cy) = renderer.MapPhysicalToCanvas(renderer.OutputWidth / 2f, renderer.OutputHeight / 2f);
+            Assert.Equal(renderer.CanvasWidth / 2f, cx, 1);
+            Assert.Equal(renderer.CanvasHeight / 2f, cy, 1);
+        }
+    }
+
+    [Fact]
+    public void OpenTrccThemePackage_SaveAndLoad_RoundTripsThemeAndMediaIntegrity()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "OpenTrccTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            string mediaPath = Path.Combine(tempRoot, "sample_bg.png");
+            File.WriteAllBytes(mediaPath, new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 });
+
+            var theme = ThemeConfig.CreateUniversalDashboard();
+            theme.Name = "RoundTripAudit";
+            theme.BackgroundStyle = BackgroundStylePreset.CustomMediaOrSolid;
+            theme.BackgroundMediaFile = mediaPath;
+
+            string pkgPath = Path.Combine(tempRoot, "audit.otrcc");
+            OpenTrccThemePackage.Save(pkgPath, theme);
+
+            string extractDir = Path.Combine(tempRoot, "extracted");
+            var loaded = OpenTrccThemePackage.Load(pkgPath, extractDir);
+
+            Assert.Equal("RoundTripAudit", loaded.Name);
+            Assert.Equal(theme.Widgets.Count, loaded.Widgets.Count);
+            Assert.NotNull(loaded.BackgroundMediaFile);
+            Assert.True(File.Exists(loaded.BackgroundMediaFile));
+            Assert.Equal(File.ReadAllBytes(mediaPath), File.ReadAllBytes(loaded.BackgroundMediaFile!));
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
         }
     }
 }

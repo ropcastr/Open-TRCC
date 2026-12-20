@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -17,17 +19,89 @@ public class TelemetryMonitor : IDisposable
     private readonly Timer _updateTimer;
     private HardwareMetrics _latestMetrics = new();
     private bool _isDisposed;
+    private int _isPolling;
+    private int _pollCount;
 
     // Network throughput tracking
     private long _lastBytesReceived;
     private long _lastBytesSent;
     private DateTime _lastNetSampleTime = DateTime.UtcNow;
 
+    // Win32 GetSystemTimes fallback for CPU usage without elevation
+    private ulong _lastIdleTime;
+    private ulong _lastKernelTime;
+    private ulong _lastUserTime;
+    private bool _hasPrevCpuTimes;
+
     // Optional official TRCC shareMemory_SysInfo bridge (2 MB)
     private MemoryMappedFile? _sysInfoMmf;
+    private byte[]? _sysInfoScratchBuffer;
+    private long _nextSysInfoProbeTickMs;
 
     public HardwareMetrics CurrentMetrics => _latestMetrics;
+    public bool RequiresElevationForThermalSensors { get; private set; }
     public event Action<HardwareMetrics>? MetricsUpdated;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILETIME
+    {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+        public ulong ToUInt64() => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemTimes(out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
+
+    private static bool IsRunningAsAdmin()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private float PollFallbackCpuUsagePercent()
+    {
+        try
+        {
+            if (!GetSystemTimes(out var idle, out var kernel, out var user)) return 0f;
+            ulong idle64 = idle.ToUInt64();
+            ulong kernel64 = kernel.ToUInt64();
+            ulong user64 = user.ToUInt64();
+
+            if (!_hasPrevCpuTimes)
+            {
+                _lastIdleTime = idle64;
+                _lastKernelTime = kernel64;
+                _lastUserTime = user64;
+                _hasPrevCpuTimes = true;
+                return 0f;
+            }
+
+            ulong idleDiff = idle64 - _lastIdleTime;
+            ulong totalDiff = (kernel64 - _lastKernelTime) + (user64 - _lastUserTime);
+            _lastIdleTime = idle64;
+            _lastKernelTime = kernel64;
+            _lastUserTime = user64;
+
+            if (totalDiff == 0) return 0f;
+            float busy = (float)((totalDiff - idleDiff) * 100.0 / totalDiff);
+            return Math.Clamp(busy, 0f, 100f);
+        }
+        catch
+        {
+            return 0f;
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private class MEMORYSTATUSEX
@@ -130,11 +204,72 @@ public class TelemetryMonitor : IDisposable
         }
     }
 
+    private static int GetCpuTempRank(string sensorName)
+    {
+        if (sensorName.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
+            sensorName.Contains("Tdie", StringComparison.OrdinalIgnoreCase))
+            return 4;
+        if (sensorName.Contains("Package", StringComparison.OrdinalIgnoreCase))
+            return 3;
+        if (sensorName.Contains("Core Max", StringComparison.OrdinalIgnoreCase) ||
+            sensorName.Contains("CPU", StringComparison.OrdinalIgnoreCase))
+            return 2;
+        return 1;
+    }
+
+    private static int GetCpuPowerRank(string sensorName)
+    {
+        if (sensorName.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
+            sensorName.Contains("PPT", StringComparison.OrdinalIgnoreCase))
+            return 3;
+        if (sensorName.Contains("Total", StringComparison.OrdinalIgnoreCase) ||
+            sensorName.Contains("CPU", StringComparison.OrdinalIgnoreCase))
+            return 2;
+        if (sensorName.Contains("Core", StringComparison.OrdinalIgnoreCase))
+            return 1;
+        return 0;
+    }
+
+    private sealed class GpuSample
+    {
+        public HardwareType Type;
+        public string Name = "";
+        public float Temp;
+        public float HotSpot;
+        public float Usage;
+        public float MemUsage;
+        public float Clock;
+        public float Power;
+        public float Fan;
+
+        public int Score
+        {
+            get
+            {
+                int score = 0;
+                bool isIntegrated =
+                    Name.Contains("UHD Graphics", StringComparison.OrdinalIgnoreCase) ||
+                    Name.Contains("Iris", StringComparison.OrdinalIgnoreCase) ||
+                    Name.Contains("Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase) ||
+                    Name.Contains("Intel(R) Graphics", StringComparison.OrdinalIgnoreCase);
+                if (!isIntegrated) score += 100;
+                if (Type == HardwareType.GpuNvidia) score += 50;
+                else if (Type == HardwareType.GpuAmd && !isIntegrated) score += 40;
+                if (Power > 5f || Temp > 0f) score += 20;
+                if (Usage > 0f) score += 10;
+                return score;
+            }
+        }
+    }
+
     private void PollSensors(object? state)
     {
         if (_isDisposed) return;
+        if (Interlocked.CompareExchange(ref _isPolling, 1, 0) != 0) return;
 
         float cpuTemp = 0, cpuUsage = 0, cpuClock = 0, cpuPower = 0, cpuVolt = 0;
+        int bestCpuTempRank = 0;
+        int bestCpuPowerRank = -1;
         float gpuTemp = 0, gpuHotSpot = 0, gpuUsage = 0, gpuMemUsage = 0, gpuClock = 0, gpuPower = 0, gpuFan = 0;
         float ramPercent = 0, ramUsed = 0, ramAvail = 0, ramTotal = 0, ramClock = 0;
         float cpuFan = 0, pumpFan = 0;
@@ -144,7 +279,9 @@ public class TelemetryMonitor : IDisposable
         {
             _computer.Accept(new UpdateVisitor());
 
-            float amdSocTemp = 0;
+            var gpuSamples = new List<GpuSample>();
+            var boardFans = new List<(string Name, float Rpm)>();
+
             foreach (var hardware in _computer.Hardware)
             {
                 if (hardware.HardwareType == HardwareType.Cpu)
@@ -156,11 +293,10 @@ public class TelemetryMonitor : IDisposable
 
                         if (sensor.SensorType == SensorType.Temperature && val > 0)
                         {
-                            if (sensor.Name.Contains("Tctl/Tdie", StringComparison.OrdinalIgnoreCase) ||
-                                sensor.Name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                                sensor.Name.Contains("Core Max", StringComparison.OrdinalIgnoreCase) ||
-                                cpuTemp == 0)
+                            int rank = GetCpuTempRank(sensor.Name);
+                            if (rank > bestCpuTempRank || (rank == bestCpuTempRank && val > cpuTemp))
                             {
+                                bestCpuTempRank = rank;
                                 cpuTemp = val;
                             }
                         }
@@ -172,12 +308,14 @@ public class TelemetryMonitor : IDisposable
                         {
                             if (val > cpuClock) cpuClock = val;
                         }
-                        else if (sensor.SensorType == SensorType.Power &&
-                                 (sensor.Name.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                                  sensor.Name.Contains("Cores", StringComparison.OrdinalIgnoreCase) ||
-                                  cpuPower == 0))
+                        else if (sensor.SensorType == SensorType.Power && val > 0)
                         {
-                            if (val > 0) cpuPower = val;
+                            int pRank = GetCpuPowerRank(sensor.Name);
+                            if (pRank > bestCpuPowerRank || (pRank == bestCpuPowerRank && val > cpuPower))
+                            {
+                                bestCpuPowerRank = pRank;
+                                cpuPower = val;
+                            }
                         }
                         else if (sensor.SensorType == SensorType.Voltage && val > 0.3f && val < 2.0f && cpuVolt == 0)
                         {
@@ -189,6 +327,7 @@ public class TelemetryMonitor : IDisposable
                          hardware.HardwareType == HardwareType.GpuAmd ||
                          hardware.HardwareType == HardwareType.GpuIntel)
                 {
+                    var sample = new GpuSample { Type = hardware.HardwareType, Name = hardware.Name ?? "" };
                     foreach (var sensor in hardware.Sensors)
                     {
                         if (!sensor.Value.HasValue) continue;
@@ -198,43 +337,43 @@ public class TelemetryMonitor : IDisposable
                         {
                             if (sensor.Name.Contains("Hot Spot", StringComparison.OrdinalIgnoreCase))
                             {
-                                gpuHotSpot = val;
+                                sample.HotSpot = val;
                             }
                             else if (sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) ||
                                      sensor.Name.Contains("GPU", StringComparison.OrdinalIgnoreCase) ||
-                                     gpuTemp == 0)
+                                     sample.Temp == 0)
                             {
-                                gpuTemp = val;
-                                if (hardware.HardwareType == HardwareType.GpuAmd) amdSocTemp = val;
+                                sample.Temp = val;
                             }
                         }
                         else if (sensor.SensorType == SensorType.Load)
                         {
                             if (sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) ||
                                 sensor.Name.Contains("D3D 3D", StringComparison.OrdinalIgnoreCase) ||
-                                (gpuUsage == 0 && !sensor.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase)))
+                                (sample.Usage == 0 && !sensor.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase)))
                             {
-                                if (val > gpuUsage) gpuUsage = val;
+                                if (val > sample.Usage) sample.Usage = val;
                             }
                             else if (sensor.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase))
                             {
-                                gpuMemUsage = val;
+                                sample.MemUsage = val;
                             }
                         }
                         else if (sensor.SensorType == SensorType.Clock &&
-                                 (sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) || gpuClock == 0))
+                                 (sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) || sample.Clock == 0))
                         {
-                            if (val > gpuClock) gpuClock = val;
+                            if (val > sample.Clock) sample.Clock = val;
                         }
                         else if (sensor.SensorType == SensorType.Power && val > 0)
                         {
-                            if (val > gpuPower) gpuPower = val;
+                            if (val > sample.Power) sample.Power = val;
                         }
                         else if (sensor.SensorType == SensorType.Fan && val > 0)
                         {
-                            gpuFan = val;
+                            if (sample.Fan == 0) sample.Fan = val;
                         }
                     }
+                    gpuSamples.Add(sample);
                 }
                 else if (hardware.HardwareType == HardwareType.Memory)
                 {
@@ -257,8 +396,15 @@ public class TelemetryMonitor : IDisposable
                         }
                     }
                 }
-                else if (hardware.HardwareType == HardwareType.Motherboard)
+                else if (hardware.HardwareType is HardwareType.Motherboard or HardwareType.Cooler or HardwareType.SuperIO)
                 {
+                    foreach (var sensor in hardware.Sensors)
+                    {
+                        if (sensor.Value.HasValue && sensor.SensorType == SensorType.Fan && sensor.Value.Value > 0)
+                        {
+                            boardFans.Add((sensor.Name ?? "", sensor.Value.Value));
+                        }
+                    }
                     foreach (var sub in hardware.SubHardware)
                     {
                         foreach (var sensor in sub.Sensors)
@@ -268,8 +414,7 @@ public class TelemetryMonitor : IDisposable
 
                             if (sensor.SensorType == SensorType.Fan && val > 0)
                             {
-                                if (cpuFan == 0) cpuFan = val;
-                                else if (pumpFan == 0) pumpFan = val;
+                                boardFans.Add((sensor.Name ?? "", val));
                             }
                             else if (sensor.SensorType == SensorType.Temperature && cpuTemp == 0 && val > 20 && val < 110)
                             {
@@ -303,9 +448,51 @@ public class TelemetryMonitor : IDisposable
                 }
             }
 
-            if (cpuTemp == 0 && amdSocTemp > 0)
+            if (gpuSamples.Count > 0)
             {
-                cpuTemp = amdSocTemp;
+                gpuSamples.Sort((a, b) => b.Score.CompareTo(a.Score));
+                var primary = gpuSamples[0];
+                gpuTemp = primary.Temp;
+                gpuHotSpot = primary.HotSpot;
+                gpuUsage = primary.Usage;
+                gpuMemUsage = primary.MemUsage;
+                gpuClock = primary.Clock;
+                gpuPower = primary.Power;
+                gpuFan = primary.Fan;
+
+                for (int i = 1; i < gpuSamples.Count; i++)
+                {
+                    var sec = gpuSamples[i];
+                    if (gpuTemp == 0 && sec.Temp > 0) gpuTemp = sec.Temp;
+                    if (gpuHotSpot == 0 && sec.HotSpot > 0) gpuHotSpot = sec.HotSpot;
+                    if (gpuUsage == 0 && sec.Usage > 0) gpuUsage = sec.Usage;
+                    if (gpuClock == 0 && sec.Clock > 0) gpuClock = sec.Clock;
+                    if (gpuPower == 0 && sec.Power > 0) gpuPower = sec.Power;
+                }
+            }
+
+            if (boardFans.Count > 0)
+            {
+                foreach (var (name, rpm) in boardFans)
+                {
+                    if (pumpFan == 0 &&
+                        (name.Contains("Pump", StringComparison.OrdinalIgnoreCase) ||
+                         name.Contains("AIO", StringComparison.OrdinalIgnoreCase) ||
+                         name.Contains("Water", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        pumpFan = rpm;
+                    }
+                    else if (cpuFan == 0 && name.Contains("CPU", StringComparison.OrdinalIgnoreCase))
+                    {
+                        cpuFan = rpm;
+                    }
+                }
+
+                foreach (var (_, rpm) in boardFans)
+                {
+                    if (cpuFan == 0) cpuFan = rpm;
+                    else if (pumpFan == 0 && Math.Abs(rpm - cpuFan) > 1f) pumpFan = rpm;
+                }
             }
 
             // Sincronização e enriquecimento via shareMemory_SysInfo (HWINFO.exe / TRCC) se ativo
@@ -314,6 +501,19 @@ public class TelemetryMonitor : IDisposable
                 TryReadTrccSharedSysInfo(ref cpuTemp, ref cpuUsage, ref cpuClock, ref cpuPower,
                     ref gpuTemp, ref gpuUsage, ref gpuClock, ref gpuPower, ref cpuFan, ref diskTemp, ref ramClock);
             }
+
+            if (cpuUsage <= 0f)
+            {
+                float fallbackUsage = PollFallbackCpuUsagePercent();
+                if (fallbackUsage > 0f) cpuUsage = fallbackUsage;
+            }
+            else
+            {
+                PollFallbackCpuUsagePercent();
+            }
+
+            _pollCount++;
+            RequiresElevationForThermalSensors = _pollCount >= 2 && (cpuTemp <= 0f || cpuPower <= 0f) && !IsRunningAsAdmin();
 
             // Win32 GlobalMemoryStatusEx fallback for exact RAM metrics
             if (ramTotal <= 0 || ramPercent <= 0)
@@ -371,6 +571,10 @@ public class TelemetryMonitor : IDisposable
         {
             Debug.WriteLine($"Error polling hardware sensors: {ex.Message}");
         }
+        finally
+        {
+            Volatile.Write(ref _isPolling, 0);
+        }
     }
 
     /// <summary>
@@ -385,9 +589,17 @@ public class TelemetryMonitor : IDisposable
     {
         try
         {
-            _sysInfoMmf ??= MemoryMappedFile.OpenExisting("shareMemory_SysInfo", MemoryMappedFileRights.Read);
+            if (_sysInfoMmf == null)
+            {
+                long nowTick = Environment.TickCount64;
+                if (nowTick < _nextSysInfoProbeTickMs) return;
+                _nextSysInfoProbeTickMs = nowTick + 15000;
+                _sysInfoMmf = MemoryMappedFile.OpenExisting("shareMemory_SysInfo", MemoryMappedFileRights.Read);
+            }
+
             using var stream = _sysInfoMmf.CreateViewStream(0, 262144, MemoryMappedFileAccess.Read);
-            byte[] buf = new byte[262144];
+            _sysInfoScratchBuffer ??= new byte[262144];
+            byte[] buf = _sysInfoScratchBuffer;
             int read = stream.Read(buf, 0, buf.Length);
             if (read <= 0) return;
 
@@ -434,7 +646,7 @@ public class TelemetryMonitor : IDisposable
                     }
                     else if (type.Equals("power", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (name.Contains("CPU Package Power", StringComparison.OrdinalIgnoreCase) && cpuPower == 0) cpuPower = val;
+                        if ((name.Contains("CPU Package Power", StringComparison.OrdinalIgnoreCase) || (isCpu && cpuPower == 0)) && val > 0) cpuPower = val;
                         else if ((name.Contains("Total Graphics Power", StringComparison.OrdinalIgnoreCase) || name.Contains("GPU Power", StringComparison.OrdinalIgnoreCase)) && gpuPower == 0) gpuPower = val;
                     }
                     else if (type.Equals("fan", StringComparison.OrdinalIgnoreCase) && cpuFan == 0 && val > 0)

@@ -404,19 +404,52 @@ public partial class App
             ("Exportação Concluída", "Export complete"), ("Diagnóstico exportado com sucesso (sem imagens ou mídias pessoais):", "Diagnostics exported successfully (no images or personal media):"),
             ("Diagnóstico Exportado", "Diagnostics exported"), ("Erro ao salvar diagnóstico:", "Could not save diagnostics:"),
             ("Existem edições não salvas no tema atual. Deseja restaurar o tema padrão mesmo assim? (Você ainda poderá clicar em Desfazer.)", "The current theme has unsaved changes. Restore the default theme anyway? (You can still click Undo.)"),
-            ("Centralizar horizontalmente (", "Center horizontally ("), ("Centralizar verticalmente (", "Center vertically (")
+            ("Centralizar horizontalmente (", "Center horizontally ("), ("Centralizar verticalmente (", "Center vertically ("),
+            ("O aplicativo continua ativo na bandeja do sistema.", "The app is still running in the system tray."),
+            ("Quadros enviados:", "Frames sent:"),
+            ("Girar conteúdo 90°", "Rotate content 90°"),
+            ("A resolução atual da tela ({0} × {1}) não possui pasta dedicada conhecida no catálogo online. Escolha abaixo uma pasta compatível para baixar o recurso — o formato da sua tela será preservado.", "The current display resolution ({0} × {1}) does not have a dedicated folder in the online catalog. Choose a compatible folder below — your display aspect will be preserved."),
+            ("Clique para escolher uma cor visualmente", "Click to pick a color visually"),
+            ("Nenhum elemento selecionado — clique em um elemento na prévia ou escolha um na lista à esquerda para editar cor, fonte e tamanho.", "No element selected — click an element in the preview or choose one from the list on the left to edit color, font, and size."),
+            ("Raio do anel:", "Ring radius:"),
+            ("Espessura do arco:", "Arc thickness:"),
+            ("Largura:", "Width:"),
+            ("Altura:", "Height:"),
+            ("Apagar display ao bloquear a sessão do Windows (Win+L)", "Turn off display when Windows session locks (Win+L)"),
+            ("Temperatura de CPU e rotação de fans exigem permissão de Administrador no Windows.", "CPU temperature and fan RPM sensors require Administrator privileges on Windows."),
+            ("Reabrir como Administrador", "Relaunch as Administrator"),
+            ("Tema salvo na galeria!", "Theme saved to gallery!"),
+            ("Tema .otrcc exportado!", ".otrcc theme exported!"),
+            ("Tema exportado com sucesso!", "Theme exported successfully!"),
+            ("Diagnóstico exportado com sucesso!", "Diagnostics exported successfully!"),
+            ("Dispositivo USB desconectado ou ponte SPI sem resposta.", "USB device disconnected or SPI bridge unresponsive."),
+            ("Falha de comunicação SCSI; reconexão necessária.", "SCSI communication failure; reconnection required."),
+            ("🔒 Clique p/ ativar °C e W (Admin)", "🔒 Click to enable °C & W (Admin)")
         };
         foreach (var item in additions)
             English.TryAdd(item.Portuguese, item.English);
+
+        foreach (var pair in English)
+        {
+            ReversePortuguese.TryAdd(pair.Value, pair.Key);
+        }
+        ReversePortuguese["Center"] = "Centro";
     }
+
+    private static readonly Dictionary<string, string> ReversePortuguese = new(StringComparer.Ordinal);
+    private static readonly DependencyProperty SourceTextProperty = DependencyProperty.RegisterAttached(
+        "SourceText", typeof(string), typeof(App), new PropertyMetadata(null));
+    private static readonly DependencyProperty SourceToolTipProperty = DependencyProperty.RegisterAttached(
+        "SourceToolTip", typeof(string), typeof(App), new PropertyMetadata(null));
 
     public static string CurrentLanguage { get; private set; } = "pt-BR";
 
     public static string Translate(string portuguese)
     {
+        if (string.IsNullOrEmpty(portuguese)) return portuguese;
         if (CurrentLanguage == "en-US")
             return English.TryGetValue(portuguese, out string? translated) ? translated : portuguese;
-        return English.FirstOrDefault(pair => pair.Value == portuguese).Key ?? portuguese;
+        return ReversePortuguese.TryGetValue(portuguese, out string? original) ? original : portuguese;
     }
 
     public static void SetLanguage(string language)
@@ -434,25 +467,36 @@ public partial class App
         var seen = new HashSet<DependencyObject>();
         Apply(root);
 
+        static string GetOrStoreSource(DependencyObject target, DependencyProperty prop, string current)
+        {
+            if (target.GetValue(prop) is string stored && !string.IsNullOrEmpty(stored))
+            {
+                return stored;
+            }
+            string canonical = ReversePortuguese.TryGetValue(current, out string? pt) ? pt : current;
+            target.SetValue(prop, canonical);
+            return canonical;
+        }
+
         void Apply(DependencyObject node)
         {
             if (!seen.Add(node)) return;
             switch (node)
             {
                 case Window window:
-                    window.Title = Translate(window.Title);
+                    window.Title = Translate(GetOrStoreSource(window, SourceTextProperty, window.Title));
                     break;
                 case TextBlock text when text.GetBindingExpression(TextBlock.TextProperty) == null:
-                    text.Text = Translate(text.Text);
+                    text.Text = Translate(GetOrStoreSource(text, SourceTextProperty, text.Text));
                     break;
                 case ContentControl control when control.GetBindingExpression(ContentControl.ContentProperty) == null && control.Content is string content:
-                    control.Content = Translate(content);
+                    control.Content = Translate(GetOrStoreSource(control, SourceTextProperty, content));
                     break;
             }
             if (node is HeaderedContentControl headered && headered.Header is string header)
-                headered.Header = Translate(header);
+                headered.Header = Translate(GetOrStoreSource(headered, SourceTextProperty, header));
             if (node is FrameworkElement element && element.ToolTip is string tip)
-                element.ToolTip = Translate(tip);
+                element.ToolTip = Translate(GetOrStoreSource(element, SourceToolTipProperty, tip));
             foreach (object child in LogicalTreeHelper.GetChildren(node))
                 if (child is DependencyObject dependencyChild) Apply(dependencyChild);
             if (node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D)

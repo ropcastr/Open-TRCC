@@ -48,10 +48,20 @@ public partial class MainWindow : Window
     private LcdMonitorRect _pendingUltrawideBounds;
     private bool _ultrawideDispatchPending;
     private readonly CancellationTokenSource _renderCts = new();
+    private Task? _renderLoopTask;
     private bool _isClosingExplicit;
     private bool _suppressUiEvents;
     private bool _hasUnsavedChanges;
     private string? _startupDriverError;
+    private bool _sleepOnSessionLock = true;
+    private volatile bool _isDisplaySleepingBySessionLock;
+    private int _isDriverReconnectInProgress;
+    private long _lastAutoReconnectTickMs;
+    private System.Windows.Threading.DispatcherTimer? _toastTimer;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     // Undo / Redo snapshot stacks (serialized ThemeConfig JSON)
     private readonly List<string> _undoStack = new();
@@ -192,9 +202,10 @@ public partial class MainWindow : Window
         (MetricType.CustomText, "Texto Livre Customizado", "Open-TRCC", "")
     };
 
-    public MainWindow(bool offlinePreviewOnly = false, bool directScsiRequested = false)
+    public MainWindow(bool offlinePreviewOnly = false, bool directScsiRequested = false, bool startMinimized = false)
     {
         _offlinePreviewOnly = offlinePreviewOnly;
+        _isWindowActiveForPreview = !startMinimized;
         _suppressUiEvents = true;
         InitializeComponent();
         App.ApplyLocalization(this);
@@ -227,10 +238,16 @@ public partial class MainWindow : Window
         };
         LoadUserPreferences();
         _driver.TargetUltrawideMonitorBounds = _preferredUltrawideMonitorBounds;
+        if (ChkSleepOnSessionLock != null)
+        {
+            ChkSleepOnSessionLock.IsChecked = _sleepOnSessionLock;
+        }
 
         StateChanged += (_, _) => _isWindowActiveForPreview = IsVisible && WindowState != WindowState.Minimized;
         IsVisibleChanged += (_, _) => _isWindowActiveForPreview = IsVisible && WindowState != WindowState.Minimized;
         Activated += (_, _) => _isWindowActiveForPreview = true;
+        SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
+        SystemEvents.SessionSwitch += SystemEvents_SessionSwitch;
 
         PopulateStaticDropdowns();
         PopulateUltrawideMonitorChoices();
@@ -244,12 +261,13 @@ public partial class MainWindow : Window
         _suppressUiEvents = false;
         ClearDirtyState();
 
+        CleanupStaleImportedThemes();
         StartDeviceServices();
 
-        Task.Run(RenderingLoopAsync);
+        _renderLoopTask = Task.Run(RenderingLoopAsync);
     }
 
-    private void StartDeviceServices()
+    private void StartDeviceServices(bool isSilentAutoRetry = false)
     {
         if (_offlinePreviewOnly)
         {
@@ -261,6 +279,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (Interlocked.CompareExchange(ref _isDriverReconnectInProgress, 1, 0) != 0)
+        {
+            return;
+        }
+
         // Do not depend on Window.Loaded: startup with --minimized keeps this window
         // hidden in the tray, so Loaded never fires and the LCD would remain idle.
         Task.Run(() =>
@@ -268,7 +291,8 @@ public partial class MainWindow : Window
             try
             {
                 _driver.Start();
-                Dispatcher.Invoke(() =>
+                _startupDriverError = null;
+                Dispatcher.BeginInvoke(() =>
                 {
                     ApplyDetectedDriverProfile();
                     UpdateHeaderBadges();
@@ -277,36 +301,50 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 _startupDriverError = ex.Message;
-                Dispatcher.BeginInvoke(() =>
+                if (!isSilentAutoRetry)
                 {
-                    TxtOverviewDeviceStatus.Text = App.Translate("Display não conectado");
-                    TxtOverviewDeviceDetail.Text = _driver.Mode == LcdDriverMode.DirectScsiPassThrough
-                        ? App.Translate(ex.Message)
-                        : App.Translate("O auxiliar USBLCD.exe não foi encontrado ao lado do Open-TRCC. Clique em Reconectar para tentar o transporte SCSI integrado.");
-                    TxtHeaderDriverBadge.Text = App.Translate("Display não conectado");
-                    HeaderStatusDot.Fill = BrushTempWarn;
-                    OverviewStatusDot.Fill = BrushTempWarn;
-                });
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        TxtOverviewDeviceStatus.Text = App.Translate("Display não conectado");
+                        TxtOverviewDeviceDetail.Text = _driver.Mode == LcdDriverMode.DirectScsiPassThrough
+                            ? App.Translate(ex.Message)
+                            : App.Translate("O auxiliar USBLCD.exe não foi encontrado ao lado do Open-TRCC. Clique em Reconectar para tentar o transporte SCSI integrado.");
+                        TxtHeaderDriverBadge.Text = App.Translate("Display não conectado");
+                        HeaderStatusDot.Fill = BrushTempWarn;
+                        OverviewStatusDot.Fill = BrushTempWarn;
+                    });
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _isDriverReconnectInProgress, 0);
             }
         });
     }
 
     private LcdMonitorRect? _preferredUltrawideMonitorBounds;
 
-    private sealed record UserPreferences(LcdMonitorRect? UltrawideMonitorBounds, string LanguageCode = "pt-BR");
+    private sealed record UserPreferences(
+        LcdMonitorRect? UltrawideMonitorBounds,
+        string LanguageCode = "pt-BR",
+        bool SleepOnSessionLock = true);
 
     private void LoadUserPreferences()
     {
         try
         {
             if (!File.Exists(_userPreferencesPath)) return;
-            _preferredUltrawideMonitorBounds = JsonSerializer
-                .Deserialize<UserPreferences>(File.ReadAllText(_userPreferencesPath))?
-                .UltrawideMonitorBounds;
+            var prefs = JsonSerializer.Deserialize<UserPreferences>(File.ReadAllText(_userPreferencesPath));
+            if (prefs != null)
+            {
+                _preferredUltrawideMonitorBounds = prefs.UltrawideMonitorBounds;
+                _sleepOnSessionLock = prefs.SleepOnSessionLock;
+            }
         }
         catch
         {
             _preferredUltrawideMonitorBounds = null;
+            _sleepOnSessionLock = true;
         }
     }
 
@@ -315,7 +353,10 @@ public partial class MainWindow : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_userPreferencesPath)!);
-            string json = JsonSerializer.Serialize(new UserPreferences(_preferredUltrawideMonitorBounds, App.CurrentLanguage));
+            string json = JsonSerializer.Serialize(new UserPreferences(
+                _preferredUltrawideMonitorBounds,
+                App.CurrentLanguage,
+                _sleepOnSessionLock));
             File.WriteAllText(_userPreferencesPath, json);
         }
         catch
@@ -670,9 +711,10 @@ public partial class MainWindow : Window
             if (BdCloudResolutionNotice != null && TxtCloudCompatibilityHint != null)
             {
                 BdCloudResolutionNotice.Visibility = Visibility.Visible;
-                TxtCloudCompatibilityHint.Text =
-                    $"A resolução atual da tela ({width} × {height}) não possui pasta dedicada conhecida no catálogo online. " +
-                    "Escolha abaixo uma pasta compatível para baixar o recurso — o formato da sua tela será preservado.";
+                TxtCloudCompatibilityHint.Text = string.Format(
+                    App.Translate("A resolução atual da tela ({0} × {1}) não possui pasta dedicada conhecida no catálogo online. Escolha abaixo uma pasta compatível para baixar o recurso — o formato da sua tela será preservado."),
+                    width,
+                    height);
             }
         }
     }
@@ -814,7 +856,12 @@ public partial class MainWindow : Window
         if (BtnToggleWidgetLock != null) BtnToggleWidgetLock.IsEnabled = hasSelection;
         if (BtnMoveWidgetUp != null) BtnMoveWidgetUp.IsEnabled = hasSelection;
         if (BtnMoveWidgetDown != null) BtnMoveWidgetDown.IsEnabled = hasSelection;
-        if (PnlWidgetInspector != null) PnlWidgetInspector.IsEnabled = hasSelection;
+        if (BdNoWidgetSelectedHint != null) BdNoWidgetSelectedHint.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
+        if (PnlWidgetInspector != null)
+        {
+            PnlWidgetInspector.IsEnabled = hasSelection;
+            PnlWidgetInspector.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         if (_selectedWidget == null) return;
 
@@ -834,6 +881,24 @@ public partial class MainWindow : Window
             int metricIdx = Array.FindIndex(MetricCatalog, m => m.Metric == _selectedWidget.Metric);
             CmbMetricType.SelectedIndex = metricIdx >= 0 ? metricIdx : 0;
             CmbDisplayType.SelectedIndex = Math.Clamp((int)_selectedWidget.DisplayType, 0, 5);
+
+            if (PnlCustomTextControls != null)
+            {
+                PnlCustomTextControls.Visibility = _selectedWidget.Metric == MetricType.CustomText
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+            if (PnlDimensionControls != null)
+            {
+                bool isTextOnly = _selectedWidget.DisplayType == WidgetDisplayType.TextOnly;
+                PnlDimensionControls.Visibility = isTextOnly ? Visibility.Collapsed : Visibility.Visible;
+                if (!isTextOnly && TxtRadiusLabel != null && TxtThicknessLabel != null)
+                {
+                    bool isCircular = _selectedWidget.DisplayType is WidgetDisplayType.CircularGauge or WidgetDisplayType.DualRingGauge;
+                    TxtRadiusLabel.Text = App.Translate(isCircular ? "Raio do anel:" : "Largura:");
+                    TxtThicknessLabel.Text = App.Translate(isCircular ? "Espessura do arco:" : "Altura:");
+                }
+            }
 
             TxtWidgetLabel.Text = _selectedWidget.Label;
             TxtWidgetUnit.Text = _selectedWidget.Unit;
@@ -1414,7 +1479,7 @@ public partial class MainWindow : Window
         if (_notifyIcon == null) return;
         var contextMenu = new System.Windows.Forms.ContextMenuStrip();
         contextMenu.Items.Add(App.Translate("Abrir Open-TRCC"), null, (_, _) => ShowAndRestore());
-        contextMenu.Items.Add(App.Translate("Girar Tela 90°"), null, (_, _) => CycleRotation());
+        contextMenu.Items.Add(App.Translate("Girar conteúdo 90°"), null, (_, _) => CycleRotation());
         contextMenu.Items.Add(App.Translate("Próximo Tema Pronto"), null, (_, _) => AdvanceCarouselTheme());
         contextMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         contextMenu.Items.Add(App.Translate("Sair do Open-TRCC"), null, (_, _) => ExitApplication());
@@ -1443,13 +1508,31 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void ShowAndRestore()
+    internal void ShowAndRestore()
     {
         Show();
-        WindowState = WindowState.Normal;
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
         Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
+        }
+        catch { }
         _isWindowActiveForPreview = true;
         RefreshPreviewImmediate();
+    }
+
+    internal void PrepareForWindowsSessionEnding()
+    {
+        _isClosingExplicit = true;
+        FlushLastSessionThemeSave();
     }
 
     private void CycleRotation()
@@ -1561,7 +1644,7 @@ public partial class MainWindow : Window
         try
         {
             var metrics = _telemetry?.CurrentMetrics ?? new HardwareMetrics();
-            _ = _renderer.RenderFrame(metrics);
+            _ = _renderer.RenderFrame(metrics, includePreview: true, advanceAnimation: false);
             byte[] previewPixels = _renderer.GetPreviewBgraBytes();
             UpdatePreviewImage(previewPixels);
         }
@@ -1594,9 +1677,10 @@ public partial class MainWindow : Window
                 }
 
                 var metrics = _telemetry.CurrentMetrics;
-                byte[] rgb565 = _renderer.RenderFrame(metrics);
+                bool renderPreview = _isWindowActiveForPreview && !_isDisplaySleepingBySessionLock;
+                byte[] rgb565 = _renderer.RenderFrame(metrics, includePreview: renderPreview, advanceAnimation: true);
 
-                if (_driver.IsRunning && !_driver.IsTransmissionPaused)
+                if (_driver.IsRunning && !_driver.IsTransmissionPaused && !_isDisplaySleepingBySessionLock)
                 {
                     if (_driver.Mode == LcdDriverMode.HighResolutionHid && _driver.DetectedProfile is { } hidProfile)
                     {
@@ -1621,6 +1705,54 @@ public partial class MainWindow : Window
                     }
                 }
 
+                if ((DateTime.UtcNow - _lastOverviewStatusRefresh).TotalSeconds >= 1)
+                {
+                    _lastOverviewStatusRefresh = DateTime.UtcNow;
+                    if (_driver.DetectedProfile != null &&
+                        _driver.DetectedProfile.Width > 0 &&
+                        _driver.DetectedProfile.Height > 0 &&
+                        (_renderer.OutputWidth != _driver.DetectedProfile.Width ||
+                         _renderer.OutputHeight != _driver.DetectedProfile.Height ||
+                         _renderer.WireWidth != _driver.DetectedProfile.EffectiveWireWidth ||
+                         _renderer.WireHeight != _driver.DetectedProfile.EffectiveWireHeight ||
+                         _renderer.WirePreRotationDegrees != _driver.DetectedProfile.WirePreRotationDegrees))
+                    {
+                        _ = Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (CmbVirtualResolution == null || CmbVirtualResolution.SelectedIndex == 0)
+                            {
+                                ApplyDetectedDriverProfile();
+                            }
+                        }));
+                    }
+
+                    long nowTick = Environment.TickCount64;
+                    if (!_offlinePreviewOnly &&
+                        !_driver.IsTransmissionPaused &&
+                        !_isDisplaySleepingBySessionLock &&
+                        !_driver.IsRunning &&
+                        nowTick - _lastAutoReconnectTickMs >= 6000)
+                    {
+                        _lastAutoReconnectTickMs = nowTick;
+                        StartDeviceServices(isSilentAutoRetry: true);
+                    }
+
+                    if (_isWindowActiveForPreview)
+                    {
+                        _ = Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            UpdateOverviewDeviceStatus();
+                            if (BdSensorAdminNotice != null)
+                            {
+                                BdSensorAdminNotice.Visibility =
+                                    _telemetry.RequiresElevationForThermalSensors && !LcdDriver.IsRunningAsAdmin()
+                                        ? Visibility.Visible
+                                        : Visibility.Collapsed;
+                            }
+                        }));
+                    }
+                }
+
                 if (_isWindowActiveForPreview)
                 {
                     byte[] previewPixels = _renderer.GetPreviewBgraBytes();
@@ -1629,7 +1761,19 @@ public partial class MainWindow : Window
                         UpdatePreviewImage(previewPixels);
                         TxtCpuLive.Text = $"{metrics.CpuTemperature:0.#} °C • {metrics.CpuUsage:0}%";
                         TxtCpuLive.Foreground = metrics.CpuTemperature >= 80f ? BrushTempAlert : (metrics.CpuTemperature >= 70f ? BrushTempWarn : BrushTextNeutral);
-                        TxtCpuSubLive.Text = $"{metrics.CpuClockMhz:0} MHz • {metrics.CpuPowerWatts:0.#} W";
+                        bool needAdminSensors = _telemetry.RequiresElevationForThermalSensors && !LcdDriver.IsRunningAsAdmin();
+                        if (needAdminSensors)
+                        {
+                            TxtCpuSubLive.Text = App.Translate("🔒 Clique p/ ativar °C e W (Admin)");
+                            TxtCpuSubLive.Foreground = BrushTempWarn;
+                            if (BdCpuLiveCard != null) BdCpuLiveCard.Cursor = System.Windows.Input.Cursors.Hand;
+                        }
+                        else
+                        {
+                            TxtCpuSubLive.Text = $"{metrics.CpuClockMhz:0} MHz • {metrics.CpuPowerWatts:0.#} W";
+                            TxtCpuSubLive.Foreground = CreateFrozenBrush(0xB0, 0xBE, 0xD0);
+                            if (BdCpuLiveCard != null) BdCpuLiveCard.Cursor = System.Windows.Input.Cursors.Arrow;
+                        }
 
                         TxtGpuLive.Text = $"{metrics.GpuTemperature:0.#} °C • {metrics.GpuUsage:0}%";
                         TxtGpuLive.Foreground = metrics.GpuTemperature >= 82f ? BrushTempAlert : (metrics.GpuTemperature >= 72f ? BrushTempWarn : BrushTextNeutral);
@@ -1642,25 +1786,6 @@ public partial class MainWindow : Window
                         TxtHeaderDriverBadge.Text = _driver.IsRunning
                             ? _driver.StatusSummary
                             : $"{App.Translate("Prévia Local • ")}{_renderer.CanvasWidth}×{_renderer.CanvasHeight}";
-
-                        if ((DateTime.UtcNow - _lastOverviewStatusRefresh).TotalSeconds >= 1)
-                        {
-                            _lastOverviewStatusRefresh = DateTime.UtcNow;
-                            if (CmbVirtualResolution != null &&
-                                CmbVirtualResolution.SelectedIndex == 0 &&
-                                _driver.DetectedProfile != null &&
-                                _driver.DetectedProfile.Width > 0 &&
-                                _driver.DetectedProfile.Height > 0 &&
-                                (_renderer.OutputWidth != _driver.DetectedProfile.Width ||
-                                 _renderer.OutputHeight != _driver.DetectedProfile.Height ||
-                                 _renderer.WireWidth != _driver.DetectedProfile.EffectiveWireWidth ||
-                                 _renderer.WireHeight != _driver.DetectedProfile.EffectiveWireHeight ||
-                                 _renderer.WirePreRotationDegrees != _driver.DetectedProfile.WirePreRotationDegrees))
-                            {
-                                ApplyDetectedDriverProfile();
-                            }
-                            UpdateOverviewDeviceStatus();
-                        }
                     }));
                 }
             }
@@ -1883,10 +2008,36 @@ public partial class MainWindow : Window
                     float newX = _dragStartWidgetX + dx;
                     float newY = _dragStartWidgetY + dy;
 
-                    if (ChkSnapGrid.IsChecked == true && !shiftHeld)
+                    if (!shiftHeld)
                     {
-                        newX = MathF.Round(newX / 5f) * 5f;
-                        newY = MathF.Round(newY / 5f) * 5f;
+                        float centerX = _renderer.CanvasWidth / 2f;
+                        float centerY = _renderer.CanvasHeight / 2f;
+                        if (MathF.Abs(newX - centerX) <= 4f)
+                        {
+                            newX = centerX;
+                            _renderer.SnapGuideVerticalCanvasX = centerX;
+                        }
+                        else
+                        {
+                            _renderer.SnapGuideVerticalCanvasX = null;
+                            if (ChkSnapGrid.IsChecked == true) newX = MathF.Round(newX / 5f) * 5f;
+                        }
+
+                        if (MathF.Abs(newY - centerY) <= 4f)
+                        {
+                            newY = centerY;
+                            _renderer.SnapGuideHorizontalCanvasY = centerY;
+                        }
+                        else
+                        {
+                            _renderer.SnapGuideHorizontalCanvasY = null;
+                            if (ChkSnapGrid.IsChecked == true) newY = MathF.Round(newY / 5f) * 5f;
+                        }
+                    }
+                    else
+                    {
+                        _renderer.SnapGuideVerticalCanvasX = null;
+                        _renderer.SnapGuideHorizontalCanvasY = null;
                     }
 
                     _selectedWidget.X = Math.Clamp(newX, -40f, _renderer.CanvasWidth + 40f);
@@ -2013,6 +2164,8 @@ public partial class MainWindow : Window
 
     private void LcdPreviewImage_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        _renderer.SnapGuideVerticalCanvasX = null;
+        _renderer.SnapGuideHorizontalCanvasY = null;
         if (_activeGizmoHandle != WidgetGizmoHandle.None)
         {
             _activeGizmoHandle = WidgetGizmoHandle.None;
@@ -2269,7 +2422,7 @@ public partial class MainWindow : Window
                 string savedMessage = extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
                     ? App.Translate("Tema JSON salvo junto com a pasta de mídias .assets.")
                     : App.Translate("Tema salvo com sucesso!");
-                System.Windows.MessageBox.Show(savedMessage, App.Translate("Tema Salvo"), MessageBoxButton.OK, MessageBoxImage.Information);
+                ShowToast(savedMessage);
             }
             catch (Exception ex)
             {
@@ -3493,11 +3646,7 @@ public partial class MainWindow : Window
             {
                 string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(dlg.FileName, json);
-                System.Windows.MessageBox.Show(
-                    $"{App.Translate("Diagnóstico exportado com sucesso (sem imagens ou mídias pessoais):")}\n{dlg.FileName}",
-                    App.Translate("Diagnóstico Exportado"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                ShowToast(App.Translate("Diagnóstico exportado com sucesso!"));
             }
             catch (Exception ex)
             {
@@ -3652,6 +3801,167 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private void ColorSwatch_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        System.Windows.Controls.TextBox? target = sender == BdPrimaryColorSwatch ? TxtWidgetColorHex
+            : sender == BdSecondaryColorSwatch ? TxtWidgetSecondaryColorHex
+            : sender == BdBgColorSwatch ? TxtBgColor
+            : sender == BdAccentColorSwatch ? TxtAccentColor
+            : null;
+        if (target == null) return;
+
+        using var dlg = new System.Windows.Forms.ColorDialog
+        {
+            FullOpen = true,
+            AnyColor = true,
+            CustomColors = new[]
+            {
+                0x00FFF000, // #00F0FF BGR
+                0x00F8BD38, // #38BDF8
+                0x00932EFF, // #FF2E93
+                0x0081B910, // #10B981
+                0x00F755A8, // #A855F7
+                0x000095FF, // #FF9500
+                0x00160D09, // #090D16
+                0x003B291E  // #1E293B
+            }
+        };
+
+        if (SKColor.TryParse(target.Text?.Trim(), out var current))
+        {
+            dlg.Color = System.Drawing.Color.FromArgb(current.Red, current.Green, current.Blue);
+        }
+
+        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+        {
+            target.Text = $"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}";
+        }
+    }
+
+    private void ShowToast(string message, bool isWarning = false)
+    {
+        if (BdToastNotification == null || TxtToastNotification == null) return;
+        TxtToastNotification.Text = message;
+        BdToastNotification.BorderBrush = isWarning ? BrushTempWarn : CreateFrozenBrush(0x38, 0xBD, 0xF8);
+        BdToastNotification.Visibility = Visibility.Visible;
+
+        _toastTimer ??= new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(3)
+        };
+        _toastTimer.Stop();
+        _toastTimer.Tick -= ToastTimer_Tick;
+        _toastTimer.Tick += ToastTimer_Tick;
+        _toastTimer.Start();
+    }
+
+    private void ToastTimer_Tick(object? sender, EventArgs e)
+    {
+        _toastTimer?.Stop();
+        if (BdToastNotification != null)
+        {
+            BdToastNotification.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ChkSleepOnSessionLock_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        _sleepOnSessionLock = ChkSleepOnSessionLock?.IsChecked ?? true;
+        SaveUserPreferences();
+    }
+
+    private void BdCpuLiveCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_telemetry.RequiresElevationForThermalSensors && !LcdDriver.IsRunningAsAdmin())
+        {
+            BtnRelaunchAsAdmin_Click(sender, e);
+        }
+    }
+
+    private void BtnRelaunchAsAdmin_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Environment.ProcessPath ?? throw new InvalidOperationException(App.Translate("Não foi possível localizar o executável do Open-TRCC.")),
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            App.ReleaseInstanceMutexForElevatedRestart();
+            System.Diagnostics.Process.Start(startInfo);
+            _isClosingExplicit = true;
+            Close();
+        }
+        catch (System.ComponentModel.Win32Exception startError) when (startError.NativeErrorCode == 1223)
+        {
+            App.ReacquireInstanceMutexAfterFailedRestart();
+        }
+        catch (Exception startError)
+        {
+            App.ReacquireInstanceMutexAfterFailedRestart();
+            System.Windows.MessageBox.Show($"{App.Translate("Não foi possível reabrir o Open-TRCC com elevação:")}\n{startError.Message}", "Open-TRCC", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void SystemEvents_PowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume || _offlinePreviewOnly) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(2500, _renderCts.Token);
+                _driver.Stop();
+                StartDeviceServices(isSilentAutoRetry: true);
+            }
+            catch { }
+        });
+    }
+
+    private void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (!_sleepOnSessionLock || _offlinePreviewOnly) return;
+        if (e.Reason == SessionSwitchReason.SessionLock)
+        {
+            _isDisplaySleepingBySessionLock = true;
+            _driver.SendBlackFrameIfConnected();
+        }
+        else if (e.Reason == SessionSwitchReason.SessionUnlock)
+        {
+            _isDisplaySleepingBySessionLock = false;
+        }
+    }
+
+    private static void CleanupStaleImportedThemes()
+    {
+        try
+        {
+            string importedDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Open-TRCC",
+                "ImportedThemes");
+            if (!Directory.Exists(importedDir)) return;
+
+            DateTime cutoffUtc = DateTime.UtcNow.AddDays(-1);
+            foreach (string dir in Directory.EnumerateDirectories(importedDir))
+            {
+                try
+                {
+                    var info = new DirectoryInfo(dir);
+                    if ((info.Name.StartsWith("Package_", StringComparison.OrdinalIgnoreCase) || Guid.TryParse(info.Name, out _)) &&
+                        info.LastWriteTimeUtc < cutoffUtc)
+                    {
+                        info.Delete(recursive: true);
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
     private void BtnMinimizeToTray_Click(object sender, RoutedEventArgs e)
     {
         Hide();
@@ -3665,7 +3975,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
-            _notifyIcon?.ShowBalloonTip(1500, "Open-TRCC", "O aplicativo continua ativo na bandeja do sistema.", System.Windows.Forms.ToolTipIcon.Info);
+            _notifyIcon?.ShowBalloonTip(1500, "Open-TRCC", App.Translate("O aplicativo continua ativo na bandeja do sistema."), System.Windows.Forms.ToolTipIcon.Info);
         }
         else
         {
@@ -3677,7 +3987,10 @@ public partial class MainWindow : Window
     {
         FlushLastSessionThemeSave();
         _isClosingExplicit = true;
+        SystemEvents.PowerModeChanged -= SystemEvents_PowerModeChanged;
+        SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
         _renderCts.Cancel();
+        try { _renderLoopTask?.Wait(400); } catch { }
         CloseUltrawideWindowOnUiThread();
         _notifyIcon?.Dispose();
         _driver.Dispose();

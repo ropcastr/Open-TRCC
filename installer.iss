@@ -75,6 +75,8 @@ var
 begin
   if CurUninstallStep = usPostUninstall then
   begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Open-TRCC');
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OpenTRCC');
     LegacyUserDataDir := ExpandConstant('{localappdata}\OpenTRCC');
     UserDataDir := ExpandConstant('{localappdata}\Open-TRCC');
     if (DirExists(UserDataDir) or DirExists(LegacyUserDataDir)) and

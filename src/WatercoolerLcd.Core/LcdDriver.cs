@@ -9,6 +9,8 @@ using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using WatercoolerLcd.Core.Transports;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("WatercoolerLcd.Core.Tests")]
+
 namespace WatercoolerLcd.Core;
 
 public enum LcdDriverMode
@@ -42,7 +44,11 @@ public class LcdDriver : IDisposable
     // Direct SCSI fields (Frozen Warframe / APIX SPI-Bridge)
     private SafeFileHandle? _scsiHandle;
     private string? _scsiDriveLetter;
+    private byte _scsiTargetId;
     private bool _scsiInitialized;
+    private int _consecutiveScsiFailures;
+    private int _consecutiveSharedMemBusyFrames;
+    private volatile bool _isSharedMemStalled;
     private static readonly uint[] Crc32Table = BuildCrc32Table();
 
     // Refactored modular transports for 0416:5302 and 0418:5304
@@ -148,7 +154,7 @@ public class LcdDriver : IDisposable
             LcdDriverMode.HighResolutionHid => _highResHidTransport.IsActive,
             LcdDriverMode.UltrawideMonitor => _ultrawideTransport.IsActive,
             LcdDriverMode.DirectScsiPassThrough => _scsiHandle != null && !_scsiHandle.IsInvalid && !_scsiHandle.IsClosed,
-            _ => _viewAccessor != null && ((_driverProcess != null && !_driverProcess.HasExited) || IsUsbLcdProcessRunning())
+            _ => !_isSharedMemStalled && _viewAccessor != null && ((_driverProcess != null && !_driverProcess.HasExited) || IsUsbLcdProcessRunning())
         };
 
     public string StatusSummary
@@ -250,9 +256,13 @@ public class LcdDriver : IDisposable
 
     public void Start()
     {
+        bool waitSharedMemoryHandshake = false;
         lock (_lock)
         {
             _lastSpiScsiError = null;
+            _isSharedMemStalled = false;
+            _consecutiveSharedMemBusyFrames = 0;
+            _consecutiveScsiFailures = 0;
 
             if (Mode == LcdDriverMode.DirectScsiPassThrough)
             {
@@ -290,28 +300,43 @@ public class LcdDriver : IDisposable
                 Mode = LcdDriverMode.SharedMemoryUsbLcd;
             }
 
-            StartSharedMemoryMode();
+            waitSharedMemoryHandshake = StartSharedMemoryMode();
+        }
+
+        if (waitSharedMemoryHandshake)
+        {
+            // Aguarda fora de _lock o USBLCD.exe gravar o handshake 0xDC sem travar GetDiagnostics()
+            for (int i = 0; i < 30; i++)
+            {
+                if (_isDisposed) break;
+                Thread.Sleep(50);
+                RefreshHandshakeStatus();
+                if (IsHandshakeVerified)
+                {
+                    break;
+                }
+            }
         }
     }
 
-    private void StartSharedMemoryMode()
+    private bool StartSharedMemoryMode()
     {
-        if (_mmf != null) return;
+        if (_mmf != null) return false;
 
         // Auto-descoberta segura de transportes modernos antes de iniciar USBLCD.exe (SPI)
-        if (TryStartHighResolutionHid()) return;
-        if (TryStartUltrawideMonitor()) return;
+        if (TryStartHighResolutionHid()) return false;
+        if (TryStartUltrawideMonitor()) return false;
         if (_ultrawideTransport.ConnectionState == LcdConnectionState.UnsupportedVariant)
         {
             Mode = LcdDriverMode.UltrawideMonitor;
             DetectedProfile = _ultrawideTransport.DetectedProfile;
-            return;
+            return false;
         }
         if (_highResHidTransport.ConnectionState == LcdConnectionState.UnsupportedVariant)
         {
             Mode = LcdDriverMode.HighResolutionHid;
             DetectedProfile = _highResHidTransport.DetectedProfile;
-            return;
+            return false;
         }
 
         // Não crie os buffers de memória compartilhada se o USBLCD.exe não estiver presente para consumi-los.
@@ -350,18 +375,10 @@ public class LcdDriver : IDisposable
                 WindowStyle = ProcessWindowStyle.Hidden
             };
             _driverProcess = Process.Start(psi);
-
-            // Aguarda ativamente o USBLCD.exe registrar o Handshake 0xDC e detectar o código do modelo (até 1500ms)
-            for (int i = 0; i < 30; i++)
-            {
-                Thread.Sleep(50);
-                RefreshHandshakeStatus();
-                if (IsHandshakeVerified)
-                {
-                    break;
-                }
-            }
+            return _driverProcess != null;
         }
+
+        return false;
     }
 
     private bool TryStartHighResolutionHid()
@@ -467,6 +484,26 @@ public class LcdDriver : IDisposable
         }
     }
 
+    public void SendBlackFrameIfConnected()
+    {
+        if (!IsRunning) return;
+        try
+        {
+            if (Mode is LcdDriverMode.SharedMemoryUsbLcd or LcdDriverMode.DirectScsiPassThrough)
+            {
+                int frameBytes = DetectedProfile?.FrameByteCount ?? FrameSizeBytes;
+                SendFrame(new byte[frameBytes]);
+            }
+            else if (Mode == LcdDriverMode.UltrawideMonitor && DetectedProfile != null)
+            {
+                int w = DetectedProfile.EffectiveWireWidth;
+                int h = DetectedProfile.EffectiveWireHeight;
+                SendUltrawideBgraFrame(new byte[w * h * 4], w, h);
+            }
+        }
+        catch { }
+    }
+
     public void SendFrame(byte[] pixelDataRgb565)
     {
         if (_isTransmissionPaused) return;
@@ -477,18 +514,34 @@ public class LcdDriver : IDisposable
             {
                 if (SendFrameDirectScsi(pixelDataRgb565))
                 {
+                    _consecutiveScsiFailures = 0;
                     _lastSpiScsiPayloadBytes = pixelDataRgb565.Length;
                     Interlocked.Increment(ref _spiScsiFramesSent);
                     return;
                 }
 
                 Interlocked.Increment(ref _spiScsiDroppedFrames);
+                if (++_consecutiveScsiFailures >= 5)
+                {
+                    _lastSpiScsiError = "Falha de comunicação SCSI; reconexão necessária.";
+                    try { _scsiHandle.Dispose(); } catch { }
+                    _scsiHandle = null;
+                    IsHandshakeVerified = false;
+                }
                 return;
             }
 
             if (_viewAccessor == null)
             {
                 throw new InvalidOperationException("Driver is not running. Call Start() first.");
+            }
+
+            if (_driverProcess is { HasExited: true } && !IsUsbLcdProcessRunning())
+            {
+                _isSharedMemStalled = true;
+                _lastSpiScsiError = "O processo auxiliar USBLCD.exe foi encerrado inesperadamente.";
+                IsHandshakeVerified = false;
+                return;
             }
 
             // Verifica periodicamente os bytes de handshake gravados pelo USBLCD.exe em 0x257FE..0x257FF
@@ -499,10 +552,33 @@ public class LcdDriver : IDisposable
             }
 
             // Aguarda até 8ms para o USBLCD.exe limpar byte[2] (Ready flag == 0) evitando tearing
+            bool readyCleared = false;
             for (int spin = 0; spin < 8; spin++)
             {
-                if (_viewAccessor.ReadByte(2) == 0) break;
+                if (_viewAccessor.ReadByte(2) == 0)
+                {
+                    readyCleared = true;
+                    break;
+                }
                 Thread.Sleep(1);
+            }
+
+            if (!readyCleared)
+            {
+                _consecutiveSharedMemBusyFrames++;
+                int stallLimit = IsHandshakeVerified ? 90 : 180;
+                if (_consecutiveSharedMemBusyFrames >= stallLimit)
+                {
+                    _isSharedMemStalled = true;
+                    _lastSpiScsiError = "Dispositivo USB desconectado ou ponte SPI sem resposta.";
+                    IsHandshakeVerified = false;
+                    return;
+                }
+            }
+            else
+            {
+                _consecutiveSharedMemBusyFrames = 0;
+                _isSharedMemStalled = false;
             }
 
             // 1. Grava os pixels RGB565 no Slot 1 (Offset 153,600 = 0x25800)
@@ -572,7 +648,7 @@ public class LcdDriver : IDisposable
     private const byte SCSI_IOCTL_DATA_IN = 1;
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct ScsiPassThroughDirectWithBuffers
+    internal struct ScsiPassThroughDirectHeader
     {
         public ushort Length;
         public byte ScsiStatus;
@@ -588,9 +664,19 @@ public class LcdDriver : IDisposable
         public uint SenseInfoOffset;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)]
         public byte[] Cdb;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ScsiPassThroughDirectWithBuffers
+    {
+        public ScsiPassThroughDirectHeader Header;
+        public uint Filler;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
         public byte[] SenseBuffer;
     }
+
+    internal static ushort NativeScsiHeaderSize => (ushort)Marshal.SizeOf<ScsiPassThroughDirectHeader>();
+    internal static uint NativeScsiSenseOffset => (uint)Marshal.OffsetOf<ScsiPassThroughDirectWithBuffers>(nameof(ScsiPassThroughDirectWithBuffers.SenseBuffer));
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(
@@ -653,34 +739,68 @@ public class LcdDriver : IDisposable
                 try { p.Kill(); p.WaitForExit(300); } catch { }
             }
 
-            // Varre unidades C: .. Z: exatamente como USBLCD.exe em 0x0040C8BD
+            string? systemRoot = Path.GetPathRoot(Environment.SystemDirectory);
+
+            // Varre unidades removíveis C: .. Z: (nunca envia comandos vendor a discos fixos do sistema)
             for (char drv = 'C'; drv <= 'Z'; drv++)
             {
+                string driveRoot = $"{drv}:\\";
+                if (!string.IsNullOrEmpty(systemRoot) &&
+                    string.Equals(driveRoot, systemRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var driveInfo = new DriveInfo(driveRoot);
+                    if (driveInfo.DriveType is DriveType.Fixed or DriveType.Network or DriveType.Ram)
+                    {
+                        continue;
+                    }
+                }
+                catch
+                {
+                    continue;
+                }
+
                 string path = $"\\\\.\\{drv}:";
                 var handle = CreateFileW(path, 0xC0000000u, 3u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
                 if (handle.IsInvalid) continue;
 
-                // Envia handshake vendor \xF5APIX\xB3\x0C (0x0040C9F2)
-                byte[] resp = new byte[16];
-                byte[] cdb = new byte[16];
-                cdb[0] = 0xF5;
-                cdb[1] = (byte)'A';
-                cdb[2] = (byte)'P';
-                cdb[3] = (byte)'I';
-                cdb[4] = (byte)'X';
-                cdb[5] = 0xB3;
-                cdb[6] = 0x0C;
-
-                if (SendScsiCommand(handle, cdb, resp, 12, SCSI_IOCTL_DATA_IN))
+                foreach (byte targetId in new byte[] { 0, 1 })
                 {
-                    // Verifica assinatura de resposta vendor em 0x0040C510: [2..3] == {0x01, 0x39} ou {0x03, 0x36}
-                    if ((resp[2] == 0x01 && resp[3] == 0x39) || (resp[2] == 0x03 && resp[3] == 0x36))
+                    // Passo 1: INQUIRY padrão (0x12)
+                    byte[] inquiry = new byte[36];
+                    byte[] inquiryCdb = new byte[16];
+                    inquiryCdb[0] = 0x12;
+                    inquiryCdb[4] = 0x24;
+                    if (!SendScsiCommand(handle, inquiryCdb, inquiry, 36, SCSI_IOCTL_DATA_IN, targetId))
                     {
+                        continue;
+                    }
+
+                    // Passo 2: Handshake vendor \xF5APIX\xB3\x0C (0x0040C9F2)
+                    byte[] resp = new byte[16];
+                    byte[] cdb = new byte[16];
+                    cdb[0] = 0xF5;
+                    cdb[1] = (byte)'A';
+                    cdb[2] = (byte)'P';
+                    cdb[3] = (byte)'I';
+                    cdb[4] = (byte)'X';
+                    cdb[5] = 0xB3;
+                    cdb[6] = 0x0C;
+
+                    if (SendScsiCommand(handle, cdb, resp, 12, SCSI_IOCTL_DATA_IN, targetId) &&
+                        ((resp[2] == 0x01 && resp[3] == 0x39) || (resp[2] == 0x03 && resp[3] == 0x36)))
+                    {
+                        byte detectedModel = ProbeDirectScsiModelCode(handle, targetId);
                         _scsiHandle = handle;
                         _scsiDriveLetter = $"{drv}:";
+                        _scsiTargetId = targetId;
                         _scsiInitialized = false;
                         IsHandshakeVerified = true;
-                        DetectedModelCode = 0x32;
+                        DetectedModelCode = detectedModel;
                         LcdDeviceCatalog.TryGetSpiProfile(DetectedModelCode, out var profile);
                         DetectedProfile = profile;
                         return true;
@@ -696,6 +816,37 @@ public class LcdDriver : IDisposable
         return false;
     }
 
+    private static byte ProbeDirectScsiModelCode(SafeFileHandle handle, byte targetId)
+    {
+        try
+        {
+            byte[] pollBuf = new byte[0xE100];
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!SendScsiFrameChunk(handle, 0x000000F5u, pollBuf, 0, pollBuf.Length, SCSI_IOCTL_DATA_IN, targetId))
+                {
+                    break;
+                }
+
+                bool busy = pollBuf[4] == 0xA1 && pollBuf[5] == 0xA2 && pollBuf[6] == 0xA3 && pollBuf[7] == 0xA4;
+                if (busy)
+                {
+                    Thread.Sleep(250);
+                    continue;
+                }
+
+                byte model = pollBuf[0];
+                if (model is 0x24 or 0x32 or 0x33 or 0x64 or 0x65)
+                {
+                    return model;
+                }
+                break;
+            }
+        }
+        catch { }
+        return 0x32;
+    }
+
     private bool SendFrameDirectScsi(byte[] rgb565)
     {
         if (_scsiHandle == null || _scsiHandle.IsInvalid) return false;
@@ -703,20 +854,38 @@ public class LcdDriver : IDisposable
         if (!_scsiInitialized)
         {
             // Comando de frame inicial 0x000001F5 (0x00410E77)
-            if (!SendScsiFrameChunk(_scsiHandle, 0x000001F5u, rgb565, 0, 0xE100))
+            if (!SendScsiFrameChunk(_scsiHandle, 0x000001F5u, rgb565, 0, Math.Min(0xE100, rgb565.Length), SCSI_IOCTL_DATA_OUT, _scsiTargetId))
                 return false;
             _scsiInitialized = true;
             Thread.Sleep(50);
         }
 
+        if (rgb565.Length <= 115200)
+        {
+            // 240x240 (115.200 bytes = 57.600 + 57.600)
+            if (!SendScsiFrameChunk(_scsiHandle, 0x000101F5u, rgb565, 0, 0xE100, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+            if (!SendScsiFrameChunk(_scsiHandle, 0x010101F5u, rgb565, 0xE100, 0xE100, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+            return true;
+        }
+
+        if (rgb565.Length >= 204800)
+        {
+            // 320x320 (204.800 bytes = 65.536 * 3 + 8.192)
+            if (!SendScsiFrameChunk(_scsiHandle, 0x000101F5u, rgb565, 0, 0x10000, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+            if (!SendScsiFrameChunk(_scsiHandle, 0x010101F5u, rgb565, 0x10000, 0x10000, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+            if (!SendScsiFrameChunk(_scsiHandle, 0x020101F5u, rgb565, 0x20000, 0x10000, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+            if (!SendScsiFrameChunk(_scsiHandle, 0x030101F5u, rgb565, 0x30000, 0x2000, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+            return true;
+        }
+
         // 3 chunks para 240x320 (153.600 bytes = 57.600 + 57.600 + 38.400) conforme disassembly em 0x00411014..0x004110E1
-        if (!SendScsiFrameChunk(_scsiHandle, 0x000101F5u, rgb565, 0, 0xE100)) return false;
-        if (!SendScsiFrameChunk(_scsiHandle, 0x010101F5u, rgb565, 0xE100, 0xE100)) return false;
-        if (!SendScsiFrameChunk(_scsiHandle, 0x020101F5u, rgb565, 0x1C200, 0x9600)) return false;
+        if (!SendScsiFrameChunk(_scsiHandle, 0x000101F5u, rgb565, 0, 0xE100, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+        if (!SendScsiFrameChunk(_scsiHandle, 0x010101F5u, rgb565, 0xE100, 0xE100, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
+        if (!SendScsiFrameChunk(_scsiHandle, 0x020101F5u, rgb565, 0x1C200, 0x9600, SCSI_IOCTL_DATA_OUT, _scsiTargetId)) return false;
         return true;
     }
 
-    private static bool SendScsiFrameChunk(SafeFileHandle handle, uint cmdWord, byte[] buffer, int offset, int length)
+    private static bool SendScsiFrameChunk(SafeFileHandle handle, uint cmdWord, byte[] buffer, int offset, int length, byte dataIn, byte targetId)
     {
         Span<byte> hdr = stackalloc byte[20];
         hdr.Clear();
@@ -727,33 +896,36 @@ public class LcdDriver : IDisposable
 
         byte[] cdb = new byte[16];
         hdr[0..16].CopyTo(cdb);
-        // USBLCD.exe 0x0040C6C4: CDB[0..4] = F5 41 50 49 58 quando flag de assinatura está ativa
-        return SendScsiSlice(handle, cdb, buffer, offset, length, SCSI_IOCTL_DATA_OUT);
+        return SendScsiSlice(handle, cdb, buffer, offset, length, dataIn, targetId);
     }
 
-    private static bool SendScsiCommand(SafeFileHandle handle, byte[] cdb, byte[] buffer, int length, byte dataIn)
+    private static bool SendScsiCommand(SafeFileHandle handle, byte[] cdb, byte[] buffer, int length, byte dataIn, byte targetId)
     {
-        return SendScsiSlice(handle, cdb, buffer, 0, length, dataIn);
+        return SendScsiSlice(handle, cdb, buffer, 0, length, dataIn, targetId);
     }
 
-    private static unsafe bool SendScsiSlice(SafeFileHandle handle, byte[] cdb, byte[] buffer, int offset, int length, byte dataIn)
+    private static unsafe bool SendScsiSlice(SafeFileHandle handle, byte[] cdb, byte[] buffer, int offset, int length, byte dataIn, byte targetId)
     {
         fixed (byte* ptr = &buffer[offset])
         {
             var sptd = new ScsiPassThroughDirectWithBuffers
             {
-                Length = 44, // 0x2C (sizeof(SCSI_PASS_THROUGH_DIRECT) em x86/x64)
-                PathId = 0,
-                TargetId = 1,
-                Lun = 0,
-                CdbLength = 16,
-                SenseInfoLength = 24,
-                DataIn = dataIn,
-                DataTransferLength = (uint)length,
-                TimeOutValue = 48,
-                DataBuffer = (IntPtr)ptr,
-                SenseInfoOffset = (uint)Marshal.OffsetOf<ScsiPassThroughDirectWithBuffers>(nameof(ScsiPassThroughDirectWithBuffers.SenseBuffer)),
-                Cdb = cdb,
+                Header = new ScsiPassThroughDirectHeader
+                {
+                    Length = NativeScsiHeaderSize,
+                    PathId = 0,
+                    TargetId = targetId,
+                    Lun = 0,
+                    CdbLength = 16,
+                    SenseInfoLength = 24,
+                    DataIn = dataIn,
+                    DataTransferLength = (uint)length,
+                    TimeOutValue = 48,
+                    DataBuffer = (IntPtr)ptr,
+                    SenseInfoOffset = NativeScsiSenseOffset,
+                    Cdb = cdb
+                },
+                Filler = 0,
                 SenseBuffer = new byte[32]
             };
 

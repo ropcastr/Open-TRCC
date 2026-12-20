@@ -993,10 +993,29 @@ public static class TrccBinaryFormats
                     continue;
                 }
 
+                const long maxCloudDownloadBytes = 64L * 1024 * 1024;
+                if (response.Content.Headers.ContentLength is { } contentLen && contentLen > maxCloudDownloadBytes)
+                {
+                    sawInvalidPayload = true;
+                    continue;
+                }
+
                 await using (var netStream = await response.Content.ReadAsStreamAsync(ct))
                 await using (var fileStream = new FileStream(localFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    await netStream.CopyToAsync(fileStream, 65536, ct);
+                    byte[] copyBuf = new byte[32768];
+                    long totalBytes = 0;
+                    while (true)
+                    {
+                        int n = await netStream.ReadAsync(copyBuf, 0, copyBuf.Length, ct);
+                        if (n <= 0) break;
+                        totalBytes += n;
+                        if (totalBytes > maxCloudDownloadBytes)
+                        {
+                            throw new InvalidDataException("Cloud asset exceeded 64 MB safety limit.");
+                        }
+                        await fileStream.WriteAsync(copyBuf, 0, n, ct);
+                    }
                     await fileStream.FlushAsync(ct);
                 }
 
